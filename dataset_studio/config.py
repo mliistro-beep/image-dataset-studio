@@ -212,6 +212,9 @@ ORIGINAL_DIR = "original_dataset"
 TAGS_DIR = "dataset_tags"
 CAPTIONS_DIR = "dataset_captions"
 RENAME_MAP_FILE = "rename_map.csv"
+# Modalità avanzata: file nella cartella base del dataset, ignorati dalla modalità di base
+PROJECT_FILE = "ids_project.json"
+PROJECT_DB_FILE = "ids_project.sqlite"
 
 # Il percorso resta quello dello script originale per riusare i modelli già scaricati
 CACHE_BASE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "wd14_tagger")

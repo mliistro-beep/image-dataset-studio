@@ -416,6 +416,17 @@ class BatchTabBase(QWidget):
             self.lbl_eta.setText(tr("batch.loading_model"))
         self._update_start_button()
 
+    def set_locked(self, locked: bool):
+        """Blocca editor, galleria e scelta del dataset mentre la scheda Progetto riscrive i .txt: un testo scritto
+        nel frattempo verrebbe sovrascritto, o sovrascriverebbe il risultato. Sbloccando, l'editor va ricaricato."""
+        self.is_processing = locked   # niente salvataggi automatici né cambi di dataset
+        self.txt_output.setReadOnly(locked)
+        self.btn_save_text.setEnabled(not locked)
+        self.list_gallery.setEnabled(not locked)
+        self.source_box.set_controls_enabled(not locked)
+        self.chk_reprocess_all.setEnabled(not locked)
+        self._update_start_button()
+
     def show_step(self, current: int, total: int, filename: str, text: str, q_img: QImage,
                   per_image: float, remaining: float, status_extra: str = ""):
         self.progress_bar.setMaximum(total)

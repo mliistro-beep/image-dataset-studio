@@ -223,6 +223,13 @@ class BatchTagTab(BatchTabBase):
     # ------------------------------------------------------------------
     # Impostazioni (stesse chiavi dello script originale)
     # ------------------------------------------------------------------
+    def set_locked(self, locked: bool):
+        super().set_locked(locked)
+        # Mass Edit tiene i tag in memoria: salvarli durante il lavoro della scheda Progetto
+        # ne annullerebbe il risultato
+        self.btn_mass_edit.setEnabled(not locked)
+        self.widget_massedit.setEnabled(not locked)
+
     def _on_gen_thresh_changed(self, value: int):
         self.lbl_gen_val.setText(f"{value/100:.2f}")
         self._save_settings()
