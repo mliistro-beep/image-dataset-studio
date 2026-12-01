@@ -600,6 +600,8 @@ _ENTRIES = [
      "Redundant tags (implied by another tag)"),
     ("project.groups_unknown", "⚠️ Tag group sconosciuti al vocabolario, ignorati: {refs}",
      "⚠️ Tag groups unknown to the vocabulary, ignored: {refs}"),
+    ("project.no_dataset", "⚠️ Nessun dataset aperto: scegli la sorgente in Batch Tag o Batch Caption. Il progetto si salva nella cartella del dataset, quindi fino ad allora le impostazioni sono disattivate.",
+     "⚠️ No dataset open: choose the source in Batch Tag or Batch Caption. The project is saved in the dataset folder, so until then the settings are disabled."),
 ]
 
 # Le altre lingue stanno in translations/<lingua>.py come chiave -> testo; una chiave mancante ricade sull'inglese

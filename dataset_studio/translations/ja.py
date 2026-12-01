@@ -487,4 +487,5 @@ STRINGS = {
     "check.aliased_tags": "古い名前のタグ（エイリアス）",
     "check.implied_tags": "冗長タグ（別のタグに含意される）",
     "project.groups_unknown": "⚠️ 語彙にないタググループは無視されます：{refs}",
+    "project.no_dataset": "⚠️ データセットが開かれていません：Batch Tag または Batch Caption でソースを選んでください。プロジェクトはデータセットのフォルダーに保存されるため、それまで設定は無効です。",
 }

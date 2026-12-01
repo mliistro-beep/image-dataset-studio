@@ -487,4 +487,5 @@ STRINGS = {
     "check.aliased_tags": "Tags mit altem Namen (Alias)",
     "check.implied_tags": "Redundante Tags (von einem anderen impliziert)",
     "project.groups_unknown": "⚠️ Dem Vokabular unbekannte Tag-Gruppen, ignoriert: {refs}",
+    "project.no_dataset": "⚠️ Kein Datensatz geöffnet: wähle die Quelle in Batch Tag oder Batch Caption. Das Projekt wird im Datensatzordner gespeichert, bis dahin sind die Einstellungen deaktiviert.",
 }

@@ -487,4 +487,5 @@ STRINGS = {
     "check.aliased_tags": "使用旧名称的标签（别名）",
     "check.implied_tags": "冗余标签（被另一个标签蕴含）",
     "project.groups_unknown": "⚠️ 词表中不存在的标签组，已忽略：{refs}",
+    "project.no_dataset": "⚠️ 未打开数据集：请在 Batch Tag 或 Batch Caption 中选择来源。项目保存在数据集文件夹中，因此在此之前设置不可用。",
 }

@@ -487,4 +487,5 @@ STRINGS = {
     "check.aliased_tags": "Etiquetas con un nombre antiguo (alias)",
     "check.implied_tags": "Etiquetas redundantes (implicadas por otra)",
     "project.groups_unknown": "⚠️ Grupos de etiquetas desconocidos para el vocabulario, ignorados: {refs}",
+    "project.no_dataset": "⚠️ Ningún dataset abierto: elige el origen en Batch Tag o Batch Caption. El proyecto se guarda en la carpeta del dataset, así que hasta entonces los ajustes están desactivados.",
 }

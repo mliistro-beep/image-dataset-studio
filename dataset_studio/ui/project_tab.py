@@ -190,7 +190,7 @@ class ProjectTab(QWidget):
         self.tree_groups.set_refs(project.omit_groups)
         self._loading = False
         name = os.path.basename(self.base_dir) if self.base_dir else ""
-        self.lbl_dataset.setText(tr("project.dataset", name=name) if name else tr("source.none"))
+        self.lbl_dataset.setText(tr("project.dataset", name=name) if name else tr("project.no_dataset"))
         if self.project_error:
             self.lbl_project_status.setText(tr("project.status_error"))
         elif self.base_dir and self.project is None:
