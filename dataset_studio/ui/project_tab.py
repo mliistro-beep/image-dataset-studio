@@ -16,18 +16,23 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import CAPTIONS_DIR, TAGS_DIR, load_settings
+from ..danbooru.data import cached_vocabulary, load_vocabulary
+from ..danbooru.vocab import TagVocabulary, group_tags, unknown_group_refs
 from ..i18n import tr
 from ..model_manager import manager
+from ..project.concepts import with_group_tags
 from ..project.dataset_check import Issue, check_folder
-from ..project.operations import OperationResult, apply_fixes, apply_omit_filter
+from ..project.operations import OperationResult, apply_fixes, apply_omit_filter, apply_strip_implied
 from ..project.project_file import (
     LORA_TYPES, Project, ProjectFileError, load_project, parse_concepts, save_project
 )
 from ..workers import ProjectTaskThread
+from .tag_group_tree import TagGroupTree
 from .widgets import SidebarScrollArea
 
 SIDEBAR_WIDTH = 360
 _CONCEPTS_HEIGHT = 90
+_GROUPS_HEIGHT = 200
 
 
 def _set_text_silently(entry: QLineEdit, text: str) -> None:
@@ -52,6 +57,7 @@ class ProjectTab(QWidget):
         self.issues: List[Issue] = []
         self.issues_base = ""   # dataset a cui si riferiscono i problemi mostrati
         self._loading = False
+        self.vocab: Optional[TagVocabulary] = None   # vocabolario Danbooru, caricato all'accensione dell'avanzata
         self._build_ui()
         self.set_dataset(tab_tag.base_dir)
 
@@ -93,6 +99,16 @@ class ProjectTab(QWidget):
         self.txt_concepts.setFixedHeight(_CONCEPTS_HEIGHT)
         self.txt_concepts.textChanged.connect(self._on_project_edited)
         form.addRow(tr("project.concepts"), self.txt_concepts)
+        self.btn_vocab = QPushButton(tr("project.vocab_download"))
+        self.btn_vocab.setToolTip(tr("project.vocab_tip"))
+        self.btn_vocab.clicked.connect(self._download_vocabulary)
+        form.addRow(tr("project.groups"), self.btn_vocab)
+        self.tree_groups = TagGroupTree()
+        self.tree_groups.setToolTip(tr("project.groups_tip"))
+        self.tree_groups.setFixedHeight(_GROUPS_HEIGHT)
+        self.tree_groups.changed.connect(self._on_project_edited)
+        self.tree_groups.hide()
+        form.addRow(self.tree_groups)
         self.lbl_project_status = QLabel()
         self.lbl_project_status.setWordWrap(True)
         self.lbl_project_status.setStyleSheet("color: #aaaaaa; font-size: 11px;")
@@ -121,6 +137,10 @@ class ProjectTab(QWidget):
         self.btn_fix.setToolTip(tr("project.fix_tip"))
         self.btn_fix.clicked.connect(self._run_fixes)
         layout.addWidget(self.btn_fix)
+        self.btn_strip = QPushButton(tr("project.strip_run", count=0))
+        self.btn_strip.setToolTip(tr("project.strip_tip"))
+        self.btn_strip.clicked.connect(self._run_strip_implied)
+        layout.addWidget(self.btn_strip)
         self.btn_stop = QPushButton(tr("project.stop"))
         self.btn_stop.clicked.connect(self._stop)
         layout.addWidget(self.btn_stop)
@@ -167,9 +187,10 @@ class ProjectTab(QWidget):
         self.combo_type.setCurrentIndex(max(self.combo_type.findData(project.lora_type), 0))
         self.entry_trigger.setText(project.trigger_word)
         self.txt_concepts.setPlainText("\n".join(project.omit_concepts))
+        self.tree_groups.set_refs(project.omit_groups)
         self._loading = False
         name = os.path.basename(self.base_dir) if self.base_dir else ""
-        self.lbl_dataset.setText(tr("project.dataset", name=name) if name else tr("source.none"))
+        self.lbl_dataset.setText(tr("project.dataset", name=name) if name else tr("project.no_dataset"))
         if self.project_error:
             self.lbl_project_status.setText(tr("project.status_error"))
         elif self.base_dir and self.project is None:
@@ -178,8 +199,10 @@ class ProjectTab(QWidget):
             self.lbl_project_status.setText("")
 
     def _form_project(self) -> Project:
+        # Senza vocabolario l'albero è vuoto: i gruppi già scelti restano quelli del file
+        groups = self.tree_groups.refs() if self.vocab is not None else (self.project or Project()).omit_groups
         return Project(lora_type=self.combo_type.currentData(), trigger_word=self.entry_trigger.text().strip(),
-                       omit_concepts=parse_concepts(self.txt_concepts.toPlainText()))
+                       omit_concepts=parse_concepts(self.txt_concepts.toPlainText()), omit_groups=groups)
 
     def _on_project_edited(self):
         """Salvataggio automatico a ogni modifica, come i settings: niente testo da perdere cambiando dataset."""
@@ -200,7 +223,29 @@ class ProjectTab(QWidget):
         self.advanced = enabled
         if enabled and self.project_error:
             self.log_signal.emit(f"⚠️ {self.project_error}")
+        if enabled and self.vocab is None:
+            cached = cached_vocabulary()   # solo la cache (2 MB): il download lo chiede l'utente
+            if cached is not None:
+                self._set_vocabulary(cached)
         self._apply_trigger()
+
+    def _set_vocabulary(self, vocab: TagVocabulary):
+        self.vocab = vocab
+        self._loading = True
+        self.tree_groups.set_vocabulary(vocab, (self.project or Project()).omit_groups)
+        self._loading = False
+        self.btn_vocab.hide()
+        self.tree_groups.show()
+        self._update_controls()
+
+    def _download_vocabulary(self):
+        self._start(lambda should_stop, log: load_vocabulary(lambda *a: None, log, should_stop),
+                    self._on_vocabulary_loaded, writes=False)
+
+    def _on_vocabulary_loaded(self, vocab: TagVocabulary):
+        self._set_vocabulary(vocab)
+        self.log_signal.emit(tr("project.vocab_ready", aliases=len(vocab.aliases),
+                                implications=len(vocab.implications), groups=len(vocab.groups)))
 
     def _apply_trigger(self):
         """Ad avanzata accesa la trigger del progetto riempie i campi Batch; spenta, tornano i valori salvati."""
@@ -223,8 +268,12 @@ class ProjectTab(QWidget):
         fixable = sum(1 for issue in self.issues if issue.fixable)
         self.btn_fix.setText(tr("project.fix_run", count=fixable))
         self.btn_fix.setEnabled(usable and fixable > 0)
+        strippable = len(self._implied_names())
+        self.btn_strip.setText(tr("project.strip_run", count=strippable))
+        self.btn_strip.setEnabled(usable and strippable > 0 and self.vocab is not None)
+        self.btn_vocab.setEnabled(not running)
         self.btn_stop.setEnabled(running)
-        for widget in (self.combo_type, self.entry_trigger, self.txt_concepts):
+        for widget in (self.combo_type, self.entry_trigger, self.txt_concepts, self.tree_groups):
             widget.setEnabled(bool(self.base_dir) and not running and not self.project_error)
 
     def _user_text_saved(self) -> bool:
@@ -240,6 +289,7 @@ class ProjectTab(QWidget):
             return
         self._lock_batch_tabs(True)
         self.worker = ProjectTaskThread(task)
+        self.worker.log_signal.connect(self.log_signal)
         self.worker.finished_signal.connect(lambda result, error, stopped: self._on_done(
             result, error, stopped, on_done, writes))
         manager.register_worker(self.worker)
@@ -278,10 +328,22 @@ class ProjectTab(QWidget):
         if self.tab_tag.btn_mass_edit.isChecked():
             self.tab_tag._reload_mass_edit()
 
+    def _effective_project(self, project: Project) -> Project:
+        """Il progetto con i tag dei gruppi (e gli alias); avvisa dei gruppi che il vocabolario non conosce."""
+        if self.vocab is not None:
+            unknown = unknown_group_refs(project.omit_groups, self.vocab)
+            if unknown:
+                self.log_signal.emit(tr("project.groups_unknown", refs=", ".join(unknown)))
+        return with_group_tags(project, self.vocab)
+
     def _run_check(self):
-        base_dir, project = self.base_dir, self.project or Project()
-        self._start(lambda should_stop: (base_dir, [issue for folder in (TAGS_DIR, CAPTIONS_DIR)
-                                                    for issue in check_folder(base_dir, folder, project, should_stop)]),
+        base_dir, vocab = self.base_dir, self.vocab
+        project = self._effective_project(self.project or Project())
+        if vocab is None:
+            self.log_signal.emit(tr("project.vocab_missing"))
+        self._start(lambda should_stop, log: (base_dir, [
+            issue for folder in (TAGS_DIR, CAPTIONS_DIR)
+            for issue in check_folder(base_dir, folder, project, should_stop, vocab)]),
                     self._on_check_done, writes=False)
 
     def _on_check_done(self, result):
@@ -309,15 +371,20 @@ class ProjectTab(QWidget):
         self._update_controls()
 
     def _run_filter(self):
-        project = self._form_project()
-        answer = QMessageBox.question(self, tr("project.filter_box"),
-                                      tr("project.filter_confirm", count=len(project.omit_concepts)),
+        form = self._form_project()
+        if form.omit_groups and self.vocab is None:
+            QMessageBox.information(self, tr("project.filter_box"), tr("project.vocab_needed"))
+            return
+        project = self._effective_project(form)
+        # Si contano i concetti scelti dall'utente, non le loro varianti (alias)
+        chosen = len(form.omit_concepts) + (len(group_tags(form.omit_groups, self.vocab)) if self.vocab else 0)
+        answer = QMessageBox.question(self, tr("project.filter_box"), tr("project.filter_confirm", count=chosen),
                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                       QMessageBox.StandardButton.Yes)
         if answer != QMessageBox.StandardButton.Yes:
             return
         base_dir = self.base_dir
-        self._start(lambda should_stop: apply_omit_filter(base_dir, project, should_stop),
+        self._start(lambda should_stop, log: apply_omit_filter(base_dir, project, should_stop),
                     lambda result: self._log_result("project.log_filtered", result), writes=True)
 
     def _run_fixes(self):
@@ -329,11 +396,39 @@ class ProjectTab(QWidget):
         if base_dir != self.base_dir:
             return
 
-        def task(should_stop):
-            results = [apply_fixes(base_dir, folder, names, should_stop) for folder, names in by_folder.items()]
+        vocab, keep = self.vocab, self._keep()
+
+        def task(should_stop, log):
+            results = [apply_fixes(base_dir, folder, names, should_stop, vocab, keep)
+                       for folder, names in by_folder.items()]
             return OperationResult(sum(r.changed for r in results), [e for r in results for e in r.errors])
 
         self._start(task, self._on_fixes_done, writes=True)
+
+    def _keep(self) -> tuple:
+        """La trigger word non si tocca mai, anche quando coincide con un alias o è implicata da un altro tag."""
+        trigger = (self.project or Project()).trigger_word
+        return (trigger,) if trigger else ()
+
+    def _implied_names(self) -> List[str]:
+        return sorted({issue.name for issue in self.issues if issue.code == "implied_tags"})
+
+    def _run_strip_implied(self):
+        names, base_dir, vocab = self._implied_names(), self.issues_base, self.vocab
+        if not names or vocab is None or base_dir != self.base_dir:
+            return
+        answer = QMessageBox.question(self, tr("project.check_box"), tr("project.strip_confirm", count=len(names)),
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        keep = self._keep()
+        self._start(lambda should_stop, log: apply_strip_implied(base_dir, names, vocab, keep, should_stop),
+                    self._on_strip_done, writes=True)
+
+    def _on_strip_done(self, result: OperationResult):
+        self._log_result("project.log_stripped", result)
+        self._run_check()
 
     def _on_fixes_done(self, result: OperationResult):
         self._log_result("project.log_fixed", result)

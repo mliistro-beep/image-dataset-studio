@@ -5,7 +5,9 @@ import pytest
 
 from dataset_studio.config import CAPTIONS_DIR, TAGS_DIR
 from dataset_studio.project import operations
-from dataset_studio.project.operations import apply_fixes, apply_omit_filter
+from dataset_studio.danbooru.vocab import TagGroup, TagSection, TagVocabulary
+from dataset_studio.project.concepts import with_group_tags
+from dataset_studio.project.operations import apply_fixes, apply_omit_filter, apply_strip_implied
 from dataset_studio.project.project_file import Project
 from dataset_studio.project.store import CaptionStore
 
@@ -157,3 +159,45 @@ def test_fixes_on_captions_only_remove_the_bom(tmp_path):
     apply_fixes(str(tmp_path), CAPTIONS_DIR, ["000.txt"], never_stop)
 
     assert (folder / "000.txt").read_text(encoding="utf-8") == "ohwx, A girl,, smiling."
+
+
+VOCAB = TagVocabulary(aliases={"old hat": "new_hat"}, implications={"very long hair": ("long_hair",)})
+
+
+def test_fixes_replace_aliases_in_the_file_and_in_the_full_text(tmp_path):
+    write_tags(tmp_path, "000.txt", "ohwx, old_hat, smile")
+    apply_omit_filter(str(tmp_path), Project(omit_concepts=("smile",)), never_stop)
+
+    apply_fixes(str(tmp_path), TAGS_DIR, ["000.txt"], never_stop, vocab=VOCAB)
+
+    assert read_tags(tmp_path, "000.txt") == "ohwx, new_hat"
+    apply_omit_filter(str(tmp_path), Project(), never_stop)
+    assert read_tags(tmp_path, "000.txt") == "ohwx, new_hat, smile"
+
+
+def test_strip_implied_removes_redundant_tags_on_request(tmp_path):
+    write_tags(tmp_path, "000.txt", "ohwx, long_hair, very_long_hair")
+    write_tags(tmp_path, "001.txt", "ohwx, long_hair")
+
+    result = apply_strip_implied(str(tmp_path), ["000.txt", "001.txt"], VOCAB, ("ohwx",), never_stop)
+
+    assert (result.changed, result.errors) == (1, [])
+    assert read_tags(tmp_path, "000.txt") == "ohwx, very_long_hair"
+    assert read_tags(tmp_path, "001.txt") == "ohwx, long_hair"
+
+
+def test_with_group_tags_adds_the_tags_of_the_chosen_groups_to_the_concepts():
+    vocab = TagVocabulary(groups=(TagGroup("hair_color", "Hair color", (TagSection("", ("red_hair",)),)),))
+    project = Project(omit_concepts=("smile",), omit_groups=("hair_color",))
+
+    assert with_group_tags(project, vocab).omit_concepts == ("smile", "red_hair")
+    assert with_group_tags(project, None) == project
+
+
+def test_with_group_tags_also_matches_the_aliases_of_the_omitted_concepts():
+    vocab = TagVocabulary(aliases={"gold hair": "blonde_hair", "foo": "bar"})
+    project = Project(omit_concepts=("blonde hair", "foo"), omit_groups=())
+
+    concepts = with_group_tags(project, vocab).omit_concepts
+
+    assert {"blonde hair", "gold hair", "foo", "bar"} <= set(concepts)

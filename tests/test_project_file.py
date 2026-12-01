@@ -16,17 +16,25 @@ def test_load_returns_none_when_dataset_has_no_project(tmp_path):
 
 
 def test_save_then_load_round_trips_the_project(tmp_path):
-    project = Project(lora_type="style", trigger_word="ohwx style", omit_concepts=("watercolor", "red hair"))
+    project = Project(lora_type="style", trigger_word="ohwx style", omit_concepts=("watercolor", "red hair"),
+                      omit_groups=("eyes_tags/Pupils", "hair_color"))
 
     save_project(str(tmp_path), project)
 
     assert load_project(str(tmp_path)) == project
     saved = json.loads((tmp_path / PROJECT_FILE).read_text(encoding="utf-8"))
-    assert saved["schema_version"] == 1
+    assert saved["schema_version"] == 2
+
+
+def test_a_schema_1_project_loads_without_tag_groups(tmp_path):
+    (tmp_path / PROJECT_FILE).write_text(json.dumps({
+        "schema_version": 1, "lora_type": "style", "omit_concepts": ["smile"]}), encoding="utf-8")
+
+    assert load_project(str(tmp_path)) == Project(lora_type="style", omit_concepts=("smile",))
 
 
 def test_default_project_is_a_character_lora_without_trigger_or_concepts():
-    assert Project() == Project(lora_type="character", trigger_word="", omit_concepts=())
+    assert Project() == Project(lora_type="character", trigger_word="", omit_concepts=(), omit_groups=())
     assert set(LORA_TYPES) == {"style", "character", "concept", "person"}
 
 
@@ -56,6 +64,7 @@ def test_load_ignores_unknown_keys_written_by_later_phases(tmp_path):
     json.dumps({"schema_version": 1, "trigger_word": 3}),
     json.dumps({"schema_version": 1, "omit_concepts": "smile"}),
     json.dumps({"schema_version": 1, "omit_concepts": ["smile", 2]}),
+    json.dumps({"schema_version": 2, "omit_groups": "hair_color"}),
     json.dumps({"lora_type": "style"}),
 ])
 def test_load_rejects_malformed_project_files(tmp_path, content):
@@ -66,7 +75,7 @@ def test_load_rejects_malformed_project_files(tmp_path, content):
 
 
 def test_load_rejects_a_project_written_by_a_newer_version(tmp_path):
-    (tmp_path / PROJECT_FILE).write_text(json.dumps({"schema_version": 2}), encoding="utf-8")
+    (tmp_path / PROJECT_FILE).write_text(json.dumps({"schema_version": 3}), encoding="utf-8")
 
     with pytest.raises(ProjectFileError):
         load_project(str(tmp_path))

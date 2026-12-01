@@ -16,7 +16,8 @@ from ..config import PROJECT_FILE
 from ..dataset.layout import write_text_atomic
 from ..i18n import tr
 
-SCHEMA_VERSION = 1
+# 2: omit_groups (tag group di Danbooru da omettere). Un file di schema 1 si legge senza gruppi.
+SCHEMA_VERSION = 2
 LORA_TYPES = ("style", "character", "concept", "person")
 _CONCEPT_SEPARATORS = re.compile(r"[,\n]")
 
@@ -30,6 +31,7 @@ class Project:
     lora_type: str = "character"
     trigger_word: str = ""
     omit_concepts: Tuple[str, ...] = ()
+    omit_groups: Tuple[str, ...] = ()   # riferimenti di danbooru.vocab.group_ref
 
 
 def project_path(base_dir: str) -> str:
@@ -46,6 +48,11 @@ def _clean_concepts(items: Iterable[str]) -> Tuple[str, ...]:
             seen.add(concept.casefold())
             result.append(concept)
     return tuple(result)
+
+
+def _clean_groups(items: Iterable[str]) -> Tuple[str, ...]:
+    """I riferimenti ai gruppi distinguono maiuscole (sono titoli della wiki): si tolgono solo vuoti e doppioni."""
+    return tuple(dict.fromkeys(item.strip() for item in items if item.strip()))
 
 
 def parse_concepts(text: str) -> Tuple[str, ...]:
@@ -73,7 +80,11 @@ def _from_dict(data: Any, path: str) -> Project:
     concepts = data.get("omit_concepts", [])
     if not isinstance(concepts, list) or not all(isinstance(c, str) for c in concepts):
         raise invalid("omit_concepts")
-    return Project(lora_type=lora_type, trigger_word=trigger.strip(), omit_concepts=_clean_concepts(concepts))
+    groups = data.get("omit_groups", [])
+    if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
+        raise invalid("omit_groups")
+    return Project(lora_type=lora_type, trigger_word=trigger.strip(), omit_concepts=_clean_concepts(concepts),
+                   omit_groups=_clean_groups(groups))
 
 
 def load_project(base_dir: str) -> Optional[Project]:
@@ -97,5 +108,6 @@ def save_project(base_dir: str, project: Project) -> None:
         "lora_type": project.lora_type,
         "trigger_word": project.trigger_word.strip(),
         "omit_concepts": list(_clean_concepts(project.omit_concepts)),
+        "omit_groups": list(_clean_groups(project.omit_groups)),
     }
     write_text_atomic(project_path(base_dir), json.dumps(data, ensure_ascii=False, indent=2) + "\n")

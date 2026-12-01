@@ -6,8 +6,9 @@ from PIL import Image
 
 from dataset_studio.config import CAPTIONS_DIR, ORIGINAL_DIR, TAGS_DIR
 from dataset_studio.project.dataset_check import (
-    MAX_CAPTION_TOKENS, Issue, check_folder, check_text, fix_text
+    MAX_CAPTION_TOKENS, Issue, check_folder, check_text, fix_text, strip_implied_text
 )
+from dataset_studio.danbooru.vocab import TagVocabulary
 from dataset_studio.project.project_file import Project
 
 PROJECT = Project(lora_type="character", trigger_word="ohwx", omit_concepts=("blue eyes",))
@@ -114,3 +115,52 @@ def test_check_folder_skips_a_target_folder_not_created_yet(tmp_path):
     base = make_dataset(tmp_path)
 
     assert check_folder(str(base), CAPTIONS_DIR, PROJECT) == []
+
+
+VOCAB = TagVocabulary(
+    aliases={"old hat": "new_hat", "miku": "hatsune_miku"},
+    implications={"very long hair": ("long_hair",)},
+)
+
+
+def test_aliased_tags_are_reported_as_fixable_and_the_trigger_is_left_alone():
+    project = Project(trigger_word="miku")
+    issues = check_text("000.txt", "miku, old_hat, smile", TAGS_DIR, project, VOCAB)
+
+    assert [(i.code, i.detail, i.fixable) for i in issues] == [("aliased_tags", "old_hat → new_hat", True)]
+
+
+def test_implied_tags_are_reported_but_not_fixed_automatically():
+    issues = check_text("000.txt", "ohwx, long hair, very long hair", TAGS_DIR, PROJECT, VOCAB)
+
+    assert [(i.code, i.detail, i.fixable) for i in issues] == [("implied_tags", "long hair", False)]
+
+
+def test_vocabulary_rules_do_not_apply_to_natural_language_captions():
+    assert check_text("000.txt", "ohwx, a girl with an old hat", CAPTIONS_DIR, PROJECT, VOCAB) == []
+
+
+def test_fix_text_replaces_aliases_then_drops_the_duplicates_they_create():
+    text = "miku, old hat, new hat, smile\r\nold_hat"
+
+    assert fix_text(text, TAGS_DIR, VOCAB, keep=("miku",)) == "miku, new hat, smile\r\nnew_hat"
+
+
+def test_strip_implied_text_removes_only_redundant_tags():
+    text = "ohwx, long_hair, very_long_hair\n\nsmile"
+
+    assert strip_implied_text(text, VOCAB, keep=("ohwx",)) == "ohwx, very_long_hair\n\nsmile"
+
+
+def test_fix_text_writes_aliases_in_the_style_of_the_line():
+    vocab = TagVocabulary(aliases={"longhair": "long_hair"})
+
+    assert fix_text("1girl, blue eyes, longhair", TAGS_DIR, vocab) == "1girl, blue eyes, long hair"
+
+
+def test_the_trigger_is_never_reported_as_an_omitted_concept():
+    project = Project(trigger_word="ohwx", omit_concepts=("ohwx", "smile"))
+
+    issues = check_text("000.txt", "ohwx, smile", TAGS_DIR, project)
+
+    assert [(i.code, i.detail) for i in issues] == [("omitted_concept_present", "smile")]

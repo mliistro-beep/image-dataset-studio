@@ -56,7 +56,8 @@ class ModelManager(QObject):
                 return self.model
             self.unload(log_cb)
 
-            paths = wd14.ensure_model_files(AVAILABLE_MODELS[model_title]["repo"], progress_cb, log_cb, should_stop)
+            info = AVAILABLE_MODELS[model_title]
+            paths = wd14.ensure_model_files(info["repo"], progress_cb, log_cb, should_stop, revision=info["revision"])
             if paths is None:
                 return None
 

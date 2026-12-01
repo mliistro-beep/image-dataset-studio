@@ -298,16 +298,17 @@ class SingleAnalysisThread(_BaseWorker):
 
 class ProjectTaskThread(_BaseWorker):
     """Operazioni su file della modalità avanzata (controllo, filtro, correzioni): nessun modello.
-    `task` riceve should_stop e ritorna il risultato; InterruptedError significa fermato dall'utente."""
+    `task` riceve should_stop e una funzione di log (thread-safe: passa da log_signal) e ritorna il risultato;
+    InterruptedError significa fermato dall'utente."""
     finished_signal = Signal(object, str, bool)   # risultato, errore ("" se ok), fermato
 
-    def __init__(self, task: Callable[[Callable[[], bool]], Any]):
+    def __init__(self, task: Callable[[Callable[[], bool], Callable[[str], None]], Any]):
         super().__init__()
         self.task = task
 
     def run(self):
         try:
-            result = self.task(self._should_stop)
+            result = self.task(self._should_stop, self.log_signal.emit)
         except InterruptedError:
             self.finished_signal.emit(None, "", True)
         except Exception as e:

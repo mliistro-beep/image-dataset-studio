@@ -13,6 +13,7 @@ class WD14ModelInfo(TypedDict):
     size: int
     name: str
     hint: str
+    revision: str   # commit su HF da cui scaricare i file ("main" per i v2, come nello script originale)
 
 
 class VLMModelInfo(TypedDict):
@@ -61,26 +62,51 @@ ISSUES_URL = REPO_URL + "/issues"
 AUTHOR_URL = "https://github.com/mliistro-beep"
 
 # Le chiavi restano quelle dello script originale (sono salvate nei settings come "last_model");
-# "name" + "hint" (chiave i18n) formano il testo mostrato nell'interfaccia.
+# "name" + "hint" (chiave i18n) formano il testo mostrato nell'interfaccia. I v3 hanno un commit fisso: per
+# aggiornarli, prova il nuovo commit e cambia qui l'hash.
 AVAILABLE_MODELS: Dict[str, WD14ModelInfo] = {
     "WD14 ConvNeXtV2 (Consigliato per SDXL/Pony)": {
         "repo": "SmilingWolf/wd-v1-4-convnextv2-tagger-v2",
         "size": 448,
         "name": "WD14 ConvNeXtV2",
         "hint": "wd14.hint_convnext",
+        "revision": "main",
     },
     "WD14 SwinV2 (Ottimo per Anima/Anime)": {
         "repo": "SmilingWolf/wd-v1-4-swinv2-tagger-v2",
         "size": 448,
         "name": "WD14 SwinV2",
         "hint": "wd14.hint_swinv2",
+        "revision": "main",
     },
     "WD14 MOAT Tagger v2": {
         "repo": "SmilingWolf/wd-v1-4-moat-tagger-v2",
         "size": 448,
         "name": "WD14 MOAT Tagger v2",
         "hint": "",
-    }
+        "revision": "main",
+    },
+    "WD SwinV2 Tagger v3": {
+        "repo": "SmilingWolf/wd-swinv2-tagger-v3",
+        "size": 448,
+        "name": "WD SwinV2 Tagger v3",
+        "hint": "",
+        "revision": "627aef95638667ddcaa3ac8ae625e88ea5b02f51",
+    },
+    "WD ViT Large Tagger v3": {
+        "repo": "SmilingWolf/wd-vit-large-tagger-v3",
+        "size": 448,
+        "name": "WD ViT Large Tagger v3",
+        "hint": "",
+        "revision": "ae469aa2e4706a3af08d3673cf73a11d1add314c",
+    },
+    "WD EVA02 Large Tagger v3": {
+        "repo": "SmilingWolf/wd-eva02-large-tagger-v3",
+        "size": 448,
+        "name": "WD EVA02 Large Tagger v3",
+        "hint": "wd14.hint_eva02",
+        "revision": "b25b82a03f7282e41aa2f257a52c7583b710bd1c",
+    },
 }
 
 # Modelli VLM per il captioning in linguaggio naturale.
@@ -119,7 +145,7 @@ VLM_MODELS: Dict[str, VLMModelInfo] = {
 # con la loro licenza. "license_note" è una chiave i18n per i casi in cui la licenza va spiegata.
 MODEL_CREDITS: List[ModelCredit] = [
     {
-        "name": "WD14 Tagger v2 (ConvNeXtV2, SwinV2, MOAT)",
+        "name": "WD Tagger v2 (ConvNeXtV2, SwinV2, MOAT) + v3 (SwinV2, ViT Large, EVA02 Large)",
         "author": "SmilingWolf",
         "url": "https://huggingface.co/SmilingWolf",
         "license": "Apache-2.0",
@@ -146,6 +172,14 @@ MODEL_CREDITS: List[ModelCredit] = [
         "license": "Llama 3.1 Community License",
         "license_note": "credits.joycaption_license",
         "repos": ["fancyfeast/llama-joycaption-beta-one-hf-llava"],
+    },
+    {
+        # Dati, non un modello: alias, implicazioni e tag group, scaricati al primo uso (modalità avanzata)
+        "name": "Danbooru wikis (aliases, implications, tag groups)",
+        "author": "deepghs · Danbooru data",
+        "url": "https://huggingface.co/datasets/deepghs/danbooru_wikis_full",
+        "license": "MIT",
+        "repos": ["deepghs/danbooru_wikis_full"],
     },
 ]
 
