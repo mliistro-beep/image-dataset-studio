@@ -1,0 +1,347 @@
+# Image Dataset Studio — Copyright (C) 2026 Mauro Liistro
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Scheda Progetto della modalità avanzata: impostazioni del progetto, filtro dei concetti, controllo del dataset.
+
+Visibile solo con la modalità avanzata accesa. Lavora sul dataset aperto nelle schede Batch; le operazioni su
+file girano in un ProjectTaskThread, uno alla volta con gli altri worker.
+"""
+import os
+from collections import defaultdict
+from typing import Any, Callable, DefaultDict, List, Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+)
+
+from ..config import CAPTIONS_DIR, TAGS_DIR, load_settings
+from ..i18n import tr
+from ..model_manager import manager
+from ..project.dataset_check import Issue, check_folder
+from ..project.operations import OperationResult, apply_fixes, apply_omit_filter
+from ..project.project_file import (
+    LORA_TYPES, Project, ProjectFileError, load_project, parse_concepts, save_project
+)
+from ..workers import ProjectTaskThread
+from .widgets import SidebarScrollArea
+
+SIDEBAR_WIDTH = 360
+_CONCEPTS_HEIGHT = 90
+
+
+def _set_text_silently(entry: QLineEdit, text: str) -> None:
+    """Cambia il testo senza textChanged: i campi delle schede Batch salverebbero il valore nei settings."""
+    entry.blockSignals(True)
+    entry.setText(text)
+    entry.blockSignals(False)
+
+
+class ProjectTab(QWidget):
+    log_signal = Signal(str)
+
+    def __init__(self, tab_tag, tab_caption, parent=None):
+        super().__init__(parent)
+        self.tab_tag = tab_tag
+        self.tab_caption = tab_caption
+        self.base_dir = ""
+        self.project: Optional[Project] = None
+        self.project_error = ""
+        self.advanced = False
+        self.worker: Optional[ProjectTaskThread] = None
+        self.issues: List[Issue] = []
+        self.issues_base = ""   # dataset a cui si riferiscono i problemi mostrati
+        self._loading = False
+        self._build_ui()
+        self.set_dataset(tab_tag.base_dir)
+
+    # ------------------------------------------------------------------
+    # Costruzione UI
+    # ------------------------------------------------------------------
+    def _build_ui(self):
+        main = QHBoxLayout(self)
+        main.setContentsMargins(4, 4, 4, 4)
+        sidebar = QWidget()
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(5, 5, 5, 5)
+        self.lbl_dataset = QLabel()
+        self.lbl_dataset.setWordWrap(True)
+        side.addWidget(self.lbl_dataset)
+        side.addWidget(self._build_project_box())
+        side.addWidget(self._build_filter_box())
+        side.addWidget(self._build_check_box())
+        side.addStretch()
+        main.addWidget(SidebarScrollArea(sidebar, SIDEBAR_WIDTH))
+        main.addWidget(self._build_results_box(), 1)
+
+    def _build_project_box(self) -> QGroupBox:
+        box = QGroupBox(tr("project.box"))
+        form = QFormLayout(box)
+        self.combo_type = QComboBox()
+        for lora_type in LORA_TYPES:
+            self.combo_type.addItem(tr(f"project.type_{lora_type}"), lora_type)
+        self.combo_type.currentIndexChanged.connect(self._on_project_edited)
+        form.addRow(tr("project.type"), self.combo_type)
+        self.entry_trigger = QLineEdit()
+        self.entry_trigger.setPlaceholderText(tr("tag.trigger_ph"))
+        self.entry_trigger.setToolTip(tr("project.trigger_tip"))
+        self.entry_trigger.textChanged.connect(self._on_project_edited)
+        form.addRow(tr("project.trigger"), self.entry_trigger)
+        self.txt_concepts = QPlainTextEdit()
+        self.txt_concepts.setPlaceholderText(tr("project.concepts_ph"))
+        self.txt_concepts.setToolTip(tr("project.concepts_tip"))
+        self.txt_concepts.setFixedHeight(_CONCEPTS_HEIGHT)
+        self.txt_concepts.textChanged.connect(self._on_project_edited)
+        form.addRow(tr("project.concepts"), self.txt_concepts)
+        self.lbl_project_status = QLabel()
+        self.lbl_project_status.setWordWrap(True)
+        self.lbl_project_status.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        form.addRow(self.lbl_project_status)
+        return box
+
+    def _build_filter_box(self) -> QGroupBox:
+        box = QGroupBox(tr("project.filter_box"))
+        layout = QVBoxLayout(box)
+        info = QLabel(tr("project.filter_info"))
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        layout.addWidget(info)
+        self.btn_filter = QPushButton(tr("project.filter_run"))
+        self.btn_filter.clicked.connect(self._run_filter)
+        layout.addWidget(self.btn_filter)
+        return box
+
+    def _build_check_box(self) -> QGroupBox:
+        box = QGroupBox(tr("project.check_box"))
+        layout = QVBoxLayout(box)
+        self.btn_check = QPushButton(tr("project.check_run"))
+        self.btn_check.clicked.connect(self._run_check)
+        layout.addWidget(self.btn_check)
+        self.btn_fix = QPushButton(tr("project.fix_run", count=0))
+        self.btn_fix.setToolTip(tr("project.fix_tip"))
+        self.btn_fix.clicked.connect(self._run_fixes)
+        layout.addWidget(self.btn_fix)
+        self.btn_stop = QPushButton(tr("project.stop"))
+        self.btn_stop.clicked.connect(self._stop)
+        layout.addWidget(self.btn_stop)
+        return box
+
+    def _build_results_box(self) -> QGroupBox:
+        box = QGroupBox(tr("project.results_box"))
+        layout = QVBoxLayout(box)
+        self.lbl_results = QLabel(tr("project.results_none"))
+        self.lbl_results.setWordWrap(True)
+        layout.addWidget(self.lbl_results)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels([tr("project.col_folder"), tr("project.col_file"),
+                                              tr("project.col_problem"), tr("project.col_detail")])
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table)
+        return box
+
+    # ------------------------------------------------------------------
+    # Progetto
+    # ------------------------------------------------------------------
+    def set_dataset(self, base_dir: str):
+        self.base_dir = base_dir
+        self.project, self.project_error = None, ""
+        if base_dir:
+            try:
+                self.project = load_project(base_dir)
+            except ProjectFileError as e:
+                self.project_error = str(e)
+                if self.advanced:   # spenta, l'app non deve parlare del progetto
+                    self.log_signal.emit(f"⚠️ {e}")
+        self._fill_form(self.project or Project())
+        self._show_issues([])
+        self.lbl_results.setText(tr("project.results_none"))
+        if self.advanced:   # spenta, i campi Batch restano come nella modalità di base
+            self._apply_trigger()
+        self._update_controls()
+
+    def _fill_form(self, project: Project):
+        self._loading = True
+        self.combo_type.setCurrentIndex(max(self.combo_type.findData(project.lora_type), 0))
+        self.entry_trigger.setText(project.trigger_word)
+        self.txt_concepts.setPlainText("\n".join(project.omit_concepts))
+        self._loading = False
+        name = os.path.basename(self.base_dir) if self.base_dir else ""
+        self.lbl_dataset.setText(tr("project.dataset", name=name) if name else tr("source.none"))
+        if self.project_error:
+            self.lbl_project_status.setText(tr("project.status_error"))
+        elif self.base_dir and self.project is None:
+            self.lbl_project_status.setText(tr("project.status_new"))
+        else:
+            self.lbl_project_status.setText("")
+
+    def _form_project(self) -> Project:
+        return Project(lora_type=self.combo_type.currentData(), trigger_word=self.entry_trigger.text().strip(),
+                       omit_concepts=parse_concepts(self.txt_concepts.toPlainText()))
+
+    def _on_project_edited(self):
+        """Salvataggio automatico a ogni modifica, come i settings: niente testo da perdere cambiando dataset."""
+        if self._loading or not self.base_dir or self.project_error:
+            return
+        project = self._form_project()
+        try:
+            save_project(self.base_dir, project)
+        except (OSError, ValueError) as e:
+            self.lbl_project_status.setText(tr("project.save_error", error=e))
+            self.log_signal.emit(tr("project.save_error", error=e))
+            return
+        self.project = project
+        self.lbl_project_status.setText(tr("project.status_saved"))
+        self._apply_trigger()
+
+    def set_advanced(self, enabled: bool):
+        self.advanced = enabled
+        if enabled and self.project_error:
+            self.log_signal.emit(f"⚠️ {self.project_error}")
+        self._apply_trigger()
+
+    def _apply_trigger(self):
+        """Ad avanzata accesa la trigger del progetto riempie i campi Batch; spenta, tornano i valori salvati."""
+        trigger = self.project.trigger_word if (self.advanced and self.project) else ""
+        settings = load_settings()
+        _set_text_silently(self.tab_tag.entry_trigger, trigger or settings.get("trigger_str", ""))
+        _set_text_silently(self.tab_caption.entry_prefix, trigger or settings.get("caption_prefix", ""))
+
+    # ------------------------------------------------------------------
+    # Operazioni su file
+    # ------------------------------------------------------------------
+    def _running(self) -> bool:
+        return self.worker is not None and self.worker.isRunning()
+
+    def _update_controls(self):
+        running = self._running()
+        usable = bool(self.base_dir) and not running
+        self.btn_check.setEnabled(usable)
+        self.btn_filter.setEnabled(usable and not self.project_error)
+        fixable = sum(1 for issue in self.issues if issue.fixable)
+        self.btn_fix.setText(tr("project.fix_run", count=fixable))
+        self.btn_fix.setEnabled(usable and fixable > 0)
+        self.btn_stop.setEnabled(running)
+        for widget in (self.combo_type, self.entry_trigger, self.txt_concepts):
+            widget.setEnabled(bool(self.base_dir) and not running and not self.project_error)
+
+    def _user_text_saved(self) -> bool:
+        """Il testo degli editor e di Mass Edit va salvato prima che un'operazione riscriva i .txt."""
+        return (self.tab_tag.maybe_save_text() and self.tab_caption.maybe_save_text()
+                and self.tab_tag.widget_massedit.maybe_save())
+
+    def _start(self, task: Callable, on_done: Callable[[Any], None], writes: bool):
+        if self._running() or manager.busy():
+            QMessageBox.information(self, tr("common.busy_title"), tr("common.busy_body"))
+            return
+        if writes and not self._user_text_saved():
+            return
+        self._lock_batch_tabs(True)
+        self.worker = ProjectTaskThread(task)
+        self.worker.finished_signal.connect(lambda result, error, stopped: self._on_done(
+            result, error, stopped, on_done, writes))
+        manager.register_worker(self.worker)
+        self.worker.start()
+        self._update_controls()
+
+    def _on_done(self, result, error: str, stopped: bool, on_done: Callable[[Any], None], writes: bool):
+        if self.worker is not None:
+            self.worker.wait()
+        self._lock_batch_tabs(False)
+        self._update_controls()
+        if writes:
+            self._reload_batch_views()
+        if stopped:
+            self.log_signal.emit(tr("project.log_stopped"))
+        elif error:
+            self.log_signal.emit(f"❌ {error}")
+            QMessageBox.warning(self, tr("common.error"), error)
+        else:
+            on_done(result)
+
+    def _lock_batch_tabs(self, locked: bool):
+        """Durante un'operazione niente modifiche ai .txt dalle schede Batch né cambi di dataset."""
+        for tab in (self.tab_tag, self.tab_caption):
+            tab.set_locked(locked)
+
+    def _stop(self):
+        if self._running() and self.worker is not None:
+            self.worker.request_stop()
+
+    def _reload_batch_views(self):
+        """Gli editor e Mass Edit mostrano il testo appena riscritto (o l'immagine scelta durante il blocco)."""
+        for tab in (self.tab_tag, self.tab_caption):
+            if tab.base_dir == self.base_dir and tab.list_gallery.currentItem():
+                tab._on_gallery_selection_changed()
+        if self.tab_tag.btn_mass_edit.isChecked():
+            self.tab_tag._reload_mass_edit()
+
+    def _run_check(self):
+        base_dir, project = self.base_dir, self.project or Project()
+        self._start(lambda should_stop: (base_dir, [issue for folder in (TAGS_DIR, CAPTIONS_DIR)
+                                                    for issue in check_folder(base_dir, folder, project, should_stop)]),
+                    self._on_check_done, writes=False)
+
+    def _on_check_done(self, result):
+        base_dir, issues = result
+        if base_dir != self.base_dir:
+            return   # il dataset è cambiato nel frattempo: i problemi non sono suoi
+        self._show_issues(issues)
+        self.issues_base = base_dir
+        fixable = sum(1 for issue in issues if issue.fixable)
+        summary = tr("project.results_summary", count=len(issues), fixable=fixable) if issues \
+            else tr("project.results_clean")
+        self.lbl_results.setText(summary)
+        self.log_signal.emit(f"🔍 {summary}")
+
+    def _show_issues(self, issues: List[Issue]):
+        self.issues = list(issues)
+        self.table.setRowCount(len(issues))
+        for row, issue in enumerate(issues):
+            problem = tr(f"check.{issue.code}") + (" 🛠" if issue.fixable else "")
+            for col, text in enumerate((issue.folder, issue.name, problem, issue.detail)):
+                item = QTableWidgetItem(text)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(row, col, item)
+        self.table.resizeColumnsToContents()
+        self._update_controls()
+
+    def _run_filter(self):
+        project = self._form_project()
+        answer = QMessageBox.question(self, tr("project.filter_box"),
+                                      tr("project.filter_confirm", count=len(project.omit_concepts)),
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        base_dir = self.base_dir
+        self._start(lambda should_stop: apply_omit_filter(base_dir, project, should_stop),
+                    lambda result: self._log_result("project.log_filtered", result), writes=True)
+
+    def _run_fixes(self):
+        by_folder: DefaultDict[str, List[str]] = defaultdict(list)
+        for issue in self.issues:
+            if issue.fixable and issue.name not in by_folder[issue.folder]:
+                by_folder[issue.folder].append(issue.name)
+        base_dir = self.issues_base   # i nomi dei file vengono da questo dataset
+        if base_dir != self.base_dir:
+            return
+
+        def task(should_stop):
+            results = [apply_fixes(base_dir, folder, names, should_stop) for folder, names in by_folder.items()]
+            return OperationResult(sum(r.changed for r in results), [e for r in results for e in r.errors])
+
+        self._start(task, self._on_fixes_done, writes=True)
+
+    def _on_fixes_done(self, result: OperationResult):
+        self._log_result("project.log_fixed", result)
+        self._run_check()
+
+    def _log_result(self, key: str, result: OperationResult):
+        self.log_signal.emit(tr(key, count=result.changed))
+        for name, error in result.errors:
+            self.log_signal.emit(tr("project.log_file_error", file=name, error=error))
+        if result.errors:
+            QMessageBox.warning(self, tr("common.error"), tr("project.errors_body", count=len(result.errors)))

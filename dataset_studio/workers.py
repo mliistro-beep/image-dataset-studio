@@ -4,7 +4,7 @@
 import os
 import time
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 
 from PIL import Image
 from PySide6.QtCore import QThread, Signal
@@ -294,3 +294,23 @@ class SingleAnalysisThread(_BaseWorker):
             self.result_signal.emit(tags, caption)
         except Exception as e:
             self.error_signal.emit(str(e))
+
+
+class ProjectTaskThread(_BaseWorker):
+    """Operazioni su file della modalità avanzata (controllo, filtro, correzioni): nessun modello.
+    `task` riceve should_stop e ritorna il risultato; InterruptedError significa fermato dall'utente."""
+    finished_signal = Signal(object, str, bool)   # risultato, errore ("" se ok), fermato
+
+    def __init__(self, task: Callable[[Callable[[], bool]], Any]):
+        super().__init__()
+        self.task = task
+
+    def run(self):
+        try:
+            result = self.task(self._should_stop)
+        except InterruptedError:
+            self.finished_signal.emit(None, "", True)
+        except Exception as e:
+            self.finished_signal.emit(None, str(e), False)
+        else:
+            self.finished_signal.emit(result, "", False)

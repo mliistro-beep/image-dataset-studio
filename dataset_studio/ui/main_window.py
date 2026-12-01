@@ -19,6 +19,7 @@ from ..model_manager import manager
 from .batch_caption_tab import BatchCaptionTab
 from .batch_tag_tab import BatchTagTab
 from .license_dialog import AboutDialog
+from .project_tab import ProjectTab
 from .single_image_tab import SingleImageTab
 
 # Un titolo di riquadro non impone più della sua parte iniziale come larghezza minima
@@ -43,6 +44,10 @@ class MainWindow(QMainWindow):
         title.setStyleSheet("font-size: 15px; font-weight: bold; color: #00ff66;")
         header.addWidget(title)
         header.addStretch()
+        self.btn_advanced = QPushButton(tr("main.advanced"))
+        self.btn_advanced.setCheckable(True)
+        self.btn_advanced.setToolTip(tr("main.advanced_tip"))
+        header.addWidget(self.btn_advanced)
         self.combo_lang = QComboBox()
         self.combo_lang.setToolTip("Language")
         self.combo_lang.addItem(tr("main.lang_auto"), "auto")
@@ -75,6 +80,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tab_tag, tr("main.tab_tag"))
         self.tabs.addTab(self.tab_caption, tr("main.tab_caption"))
         self.tabs.addTab(self.tab_single, tr("main.tab_single"))
+        self.tab_project = ProjectTab(self.tab_tag, self.tab_caption)
+        self.tabs.addTab(self.tab_project, tr("main.tab_project"))
         splitter.addWidget(self.tabs)
 
         box_log = QGroupBox(tr("main.log"))
@@ -92,12 +99,19 @@ class MainWindow(QMainWindow):
         splitter.setSizes([760, 140])
         root.addWidget(splitter)
 
-        for tab in (self.tab_tag, self.tab_caption, self.tab_single):
+        for tab in (self.tab_tag, self.tab_caption, self.tab_single, self.tab_project):
             tab.log_signal.connect(self.log)
 
-        # Lo stesso dataset viene aperto in entrambe le schede Batch
+        # Lo stesso dataset viene aperto in entrambe le schede Batch e nella scheda Progetto
         self.tab_tag.source_box.dataset_changed.connect(self.tab_caption.set_dataset)
         self.tab_caption.source_box.dataset_changed.connect(self.tab_tag.set_dataset)
+        for source in (self.tab_tag.source_box, self.tab_caption.source_box):
+            source.dataset_changed.connect(self.tab_project.set_dataset)
+
+        # Modalità avanzata: spenta, la scheda Progetto è nascosta e l'app è quella di base
+        self.btn_advanced.setChecked(bool(load_settings().get("advanced_mode", False)))
+        self._on_advanced_toggled(self.btn_advanced.isChecked())
+        self.btn_advanced.toggled.connect(self._on_advanced_toggled)
 
         manager.status_changed.connect(self._on_model_status)
         self._check_environment()
@@ -123,9 +137,24 @@ class MainWindow(QMainWindow):
             if reason:
                 self.log(f"ℹ️ {reason}")
 
+    def _workers(self) -> list:
+        return [self.tab_tag.worker, self.tab_caption.worker, self.tab_single.worker, self.tab_project.worker]
+
     def _busy(self) -> bool:
-        workers = [self.tab_tag.worker, self.tab_caption.worker, self.tab_single.worker]
-        return any(w is not None and w.isRunning() for w in workers)
+        return any(w is not None and w.isRunning() for w in self._workers())
+
+    def _on_advanced_toggled(self, enabled: bool):
+        if not enabled and self.tab_project.worker is not None and self.tab_project.worker.isRunning():
+            # Nascondere la scheda a metà operazione toglierebbe il pulsante Stop
+            QMessageBox.information(self, tr("common.busy_title"), tr("main.wait_busy"))
+            self.btn_advanced.blockSignals(True)
+            self.btn_advanced.setChecked(True)
+            self.btn_advanced.blockSignals(False)
+            return
+        self.tabs.setTabVisible(self.tabs.indexOf(self.tab_project), enabled)
+        self.tab_project.set_advanced(enabled)
+        if bool(load_settings().get("advanced_mode", False)) != enabled:
+            save_settings({"advanced_mode": enabled})
 
     def _on_model_status(self, text: str):
         self.lbl_loaded_model.setText(tr("main.in_memory", model=text) if text else tr("main.no_model"))
@@ -159,8 +188,7 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-            workers = [w for w in (self.tab_tag.worker, self.tab_caption.worker, self.tab_single.worker)
-                       if w is not None and w.isRunning()]
+            workers = [w for w in self._workers() if w is not None and w.isRunning()]
             for w in workers:
                 w.request_stop()
             for w in workers:
