@@ -37,3 +37,10 @@ def test_credits_have_name_license_and_https_link():
     for credit in config.MODEL_CREDITS + config.LIBRARY_CREDITS:
         assert credit["name"] and credit["license"]
         assert credit["url"].startswith("https://")
+
+
+def test_the_danbooru_data_downloaded_by_the_app_is_credited():
+    from dataset_studio.danbooru.data import DATASET_REPO
+
+    credited = {repo for credit in config.MODEL_CREDITS for repo in credit["repos"]}
+    assert DATASET_REPO in credited

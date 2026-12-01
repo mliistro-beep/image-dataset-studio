@@ -190,7 +190,7 @@ def _fetch_digest(url: str, file_desc: str, log_cb: Callable[[str], None]) -> Op
     return digest
 
 
-def _ensure_file(url: str, path: str, file_desc: str, downloading_msg: str, cached_msg: str,
+def ensure_cached_file(url: str, path: str, file_desc: str, downloading_msg: str, cached_msg: str,
                  progress_cb, log_cb, should_stop) -> None:
     if is_marked_verified(path):
         log_cb(cached_msg)
@@ -223,10 +223,12 @@ def _ensure_file(url: str, path: str, file_desc: str, downloading_msg: str, cach
     _mark_verified(path, digest, log_cb)
 
 
-def ensure_model_files(repo_id: str, progress_cb, log_cb, should_stop) -> Optional[Tuple[str, str]]:
-    """Scarica model.onnx e selected_tags.csv se mancanti o danneggiati. Ritorna None se interrotto."""
+def ensure_model_files(repo_id: str, progress_cb, log_cb, should_stop,
+                       revision: str = "main") -> Optional[Tuple[str, str]]:
+    """Scarica model.onnx e selected_tags.csv (dal commit `revision`) se mancanti o danneggiati.
+    Ritorna None se interrotto."""
     os.makedirs(CACHE_BASE_DIR, exist_ok=True)
-    base_url = f"https://huggingface.co/{repo_id}/resolve/main/"
+    base_url = f"https://huggingface.co/{repo_id}/resolve/{revision}/"
     onnx_path, csv_path = model_paths(repo_id)
 
     files = (
@@ -234,7 +236,7 @@ def ensure_model_files(repo_id: str, progress_cb, log_cb, should_stop) -> Option
         ("selected_tags.csv", csv_path, tr("wd14.downloading_csv"), tr("wd14.csv_cached")),
     )
     for name, path, downloading_msg, cached_msg in files:
-        _ensure_file(base_url + name, path, name, downloading_msg, cached_msg, progress_cb, log_cb, should_stop)
+        ensure_cached_file(base_url + name, path, name, downloading_msg, cached_msg, progress_cb, log_cb, should_stop)
         if should_stop():
             return None
     return onnx_path, csv_path

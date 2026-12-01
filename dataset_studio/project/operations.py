@@ -8,11 +8,12 @@ Lavorano un file alla volta e controllano `should_stop` prima di ognuno (Interru
 """
 import os
 import sqlite3
-from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from ..config import TAGS_DIR
 from ..dataset.layout import write_text_atomic
-from .dataset_check import fix_text
+from ..danbooru.vocab import TagVocabulary
+from .dataset_check import fix_text, strip_implied_text
 from .omit_filter import filter_tags_text, resolve_full_text
 from .project_file import Project
 from .store import CaptionRecord, CaptionStore
@@ -91,9 +92,9 @@ def apply_omit_filter(base_dir: str, project: Project, should_stop: Callable[[],
     return OperationResult(changed, errors)
 
 
-def _fix_one(store: Optional[CaptionStore], folder: str, path: str) -> bool:
+def _transform_one(store: Optional[CaptionStore], folder: str, path: str, transform: Callable[[str], str]) -> bool:
     disk = _read(path)
-    fixed = fix_text(disk, folder)
+    fixed = transform(disk)
     if fixed == disk:
         return False
     old = store.get(folder, os.path.basename(path)) if store else None
@@ -101,13 +102,27 @@ def _fix_one(store: Optional[CaptionStore], folder: str, path: str) -> bool:
         write_text_atomic(path, fixed)
         return True
     # File filtrato: si corregge anche il testo completo, così togliere un concetto lo fa ancora tornare
-    _write_with_record(store, folder, path, disk, old, CaptionRecord(fix_text(old.full_text, folder), fixed))
+    _write_with_record(store, folder, path, disk, old, CaptionRecord(transform(old.full_text), fixed))
     return True
 
 
-def apply_fixes(base_dir: str, folder: str, names: Sequence[str],
-                should_stop: Callable[[], bool]) -> OperationResult:
-    """Applica le correzioni meccaniche (fix_text) ai .txt indicati della cartella target `folder`."""
+def apply_fixes(base_dir: str, folder: str, names: Sequence[str], should_stop: Callable[[], bool],
+                vocab: Optional[TagVocabulary] = None, keep: Iterable[str] = ()) -> OperationResult:
+    """Applica le correzioni meccaniche (fix_text, con gli alias se c'è il vocabolario) ai .txt indicati della
+    cartella target `folder`; i tag in `keep` (la trigger word) non si toccano."""
+    keep = tuple(keep)
+    return _apply(base_dir, folder, names, should_stop, lambda text: fix_text(text, folder, vocab, keep))
+
+
+def apply_strip_implied(base_dir: str, names: Sequence[str], vocab: TagVocabulary, keep: Iterable[str],
+                        should_stop: Callable[[], bool]) -> OperationResult:
+    """Toglie su richiesta i tag ridondanti per implicazione dai .txt indicati di dataset_tags."""
+    keep = tuple(keep)
+    return _apply(base_dir, TAGS_DIR, names, should_stop, lambda text: strip_implied_text(text, vocab, keep))
+
+
+def _apply(base_dir: str, folder: str, names: Sequence[str], should_stop: Callable[[], bool],
+           transform: Callable[[str], str]) -> OperationResult:
     folder_path = os.path.join(base_dir, folder)
     changed, errors = 0, []
     store = CaptionStore(base_dir) if folder == TAGS_DIR else None
@@ -116,7 +131,7 @@ def apply_fixes(base_dir: str, folder: str, names: Sequence[str],
             if should_stop():
                 raise InterruptedError
             try:
-                changed += _fix_one(store, folder, os.path.join(folder_path, name))
+                changed += _transform_one(store, folder, os.path.join(folder_path, name), transform)
             except _FILE_ERRORS as e:
                 errors.append((name, str(e)))
     finally:

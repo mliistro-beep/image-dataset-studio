@@ -85,6 +85,7 @@ def mentioned_concepts(text: str, concepts: Iterable[str]) -> Tuple[str, ...]:
     found = []
     for concept in concepts:
         needle = normalize_tag(concept)
-        if needle and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack):
+        # La ricerca semplice scarta subito quasi tutti i concetti (con i tag group sono migliaia)
+        if needle and needle in haystack and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack):
             found.append(concept)
     return tuple(found)
