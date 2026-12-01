@@ -10,6 +10,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from typing import Iterable, Mapping, NamedTuple, Optional
+from urllib.parse import quote
 
 from ..config import PROJECT_DB_FILE
 from ..i18n import tr
@@ -37,13 +38,22 @@ class CaptionRecord(NamedTuple):
     previous_text: Optional[str] = None
 
 
-class CaptionStore:
-    """Apre (o crea) il database del dataset; da usare con `with`."""
+def _uri_path(path: str) -> str:
+    """Percorso per un URI file: di SQLite (i caratteri speciali dei nomi di cartella vanno codificati)."""
+    return quote(os.path.abspath(path))
 
-    def __init__(self, base_dir: str):
+
+class CaptionStore:
+    """Apre (o crea) il database del dataset; da usare con `with`. Con `readonly` il database deve esistere
+    e non viene modificato (analisi: niente file nuovi, funziona anche su una cartella in sola lettura)."""
+
+    def __init__(self, base_dir: str, readonly: bool = False):
         path = os.path.join(base_dir, PROJECT_DB_FILE)
         try:
-            self._db = sqlite3.connect(path)
+            if readonly:
+                self._db = sqlite3.connect(f"file:{_uri_path(path)}?mode=ro", uri=True)
+            else:
+                self._db = sqlite3.connect(path)
             version = self._db.execute("PRAGMA user_version").fetchone()[0]
         except sqlite3.DatabaseError as e:
             self._close_quietly()
@@ -51,6 +61,8 @@ class CaptionStore:
         if version > SCHEMA_VERSION:
             self._db.close()
             raise ProjectFileError(tr("project.file_newer", path=path))
+        if readonly:
+            return
         with self._db:
             self._db.execute(_SCHEMA)
             self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

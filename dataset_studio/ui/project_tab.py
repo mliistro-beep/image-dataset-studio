@@ -12,7 +12,7 @@ from typing import Any, Callable, DefaultDict, List, Optional
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+    QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget
 )
 
 from ..config import CAPTIONS_DIR, TAGS_DIR, load_settings
@@ -21,12 +21,16 @@ from ..danbooru.vocab import TagVocabulary, group_tags, unknown_group_refs
 from ..i18n import tr
 from ..model_manager import manager
 from ..project.concepts import with_group_tags
+from ..project.consistency import read_tag_texts
 from ..project.dataset_check import Issue, check_folder
+from ..project.lora_profiles import DatasetAnalysis, analyze_texts
+from ..project.omit_filter import normalize_tag
 from ..project.operations import OperationResult, apply_fixes, apply_omit_filter, apply_strip_implied
 from ..project.project_file import (
     LORA_TYPES, Project, ProjectFileError, load_project, parse_concepts, save_project
 )
 from ..workers import ProjectTaskThread
+from .analysis_view import AnalysisTabs
 from .tag_group_tree import TagGroupTree
 from .widgets import SidebarScrollArea
 
@@ -133,6 +137,10 @@ class ProjectTab(QWidget):
         self.btn_check = QPushButton(tr("project.check_run"))
         self.btn_check.clicked.connect(self._run_check)
         layout.addWidget(self.btn_check)
+        self.btn_analyze = QPushButton(tr("project.analyze_run"))
+        self.btn_analyze.setToolTip(tr("project.analyze_tip"))
+        self.btn_analyze.clicked.connect(self._run_analysis)
+        layout.addWidget(self.btn_analyze)
         self.btn_fix = QPushButton(tr("project.fix_run", count=0))
         self.btn_fix.setToolTip(tr("project.fix_tip"))
         self.btn_fix.clicked.connect(self._run_fixes)
@@ -148,7 +156,16 @@ class ProjectTab(QWidget):
 
     def _build_results_box(self) -> QGroupBox:
         box = QGroupBox(tr("project.results_box"))
-        layout = QVBoxLayout(box)
+        outer = QVBoxLayout(box)
+        self.result_tabs = QTabWidget()
+        problems = QWidget()
+        layout = QVBoxLayout(problems)
+        layout.setContentsMargins(0, 4, 0, 0)
+        self.result_tabs.addTab(problems, tr("project.tab_problems"))
+        self.analysis = AnalysisTabs(box)
+        self.analysis.proposals_accepted.connect(self._add_proposals)
+        self.analysis.install(self.result_tabs)
+        outer.addWidget(self.result_tabs)
         self.lbl_results = QLabel(tr("project.results_none"))
         self.lbl_results.setWordWrap(True)
         layout.addWidget(self.lbl_results)
@@ -177,6 +194,7 @@ class ProjectTab(QWidget):
                     self.log_signal.emit(f"⚠️ {e}")
         self._fill_form(self.project or Project())
         self._show_issues([])
+        self.analysis.clear()
         self.lbl_results.setText(tr("project.results_none"))
         if self.advanced:   # spenta, i campi Batch restano come nella modalità di base
             self._apply_trigger()
@@ -264,6 +282,8 @@ class ProjectTab(QWidget):
         running = self._running()
         usable = bool(self.base_dir) and not running
         self.btn_check.setEnabled(usable)
+        self.btn_analyze.setEnabled(usable and not self.project_error)
+        self.analysis.set_add_allowed(usable and not self.project_error)
         self.btn_filter.setEnabled(usable and not self.project_error)
         fixable = sum(1 for issue in self.issues if issue.fixable)
         self.btn_fix.setText(tr("project.fix_run", count=fixable))
@@ -346,11 +366,46 @@ class ProjectTab(QWidget):
             for issue in check_folder(base_dir, folder, project, should_stop, vocab)]),
                     self._on_check_done, writes=False)
 
+    def _run_analysis(self):
+        base_dir, vocab = self.base_dir, self.vocab
+        project = self.project or Project()
+        if vocab is None:
+            self.log_signal.emit(tr("project.analysis_need_vocab"))
+        self._start(lambda should_stop, log: (base_dir, analyze_texts(read_tag_texts(base_dir, should_stop),
+                                                                      project, vocab)),
+                    self._on_analysis_done, writes=False)
+
+    def _on_analysis_done(self, result):
+        base_dir, analysis = result
+        if base_dir != self.base_dir:
+            return   # il dataset è cambiato nel frattempo
+        self._show_analysis(analysis)
+
+    def _show_analysis(self, analysis: DatasetAnalysis):
+        self.analysis.show_analysis(analysis, self.combo_type.currentText(), self.vocab is not None)
+        self.log_signal.emit(tr("project.log_analysis", images=analysis.images, tags=len(analysis.stats),
+                                contradictions=sum(len(c.minority) for c in analysis.contradictions),
+                                isolated=len(analysis.isolated), proposals=len(analysis.proposals)))
+        tab = self.analysis.proposals_page if analysis.proposals else self.analysis.consistency
+        self.result_tabs.setCurrentWidget(tab)
+
+    def _add_proposals(self, tags: tuple):
+        """Le proposte spuntate si aggiungono ai concetti scritti (il progetto si salva da solo)."""
+        if not self.base_dir or self.project_error or self._running():
+            return
+        current = parse_concepts(self.txt_concepts.toPlainText())
+        known = {normalize_tag(c) for c in current}
+        added = [t for t in tags if normalize_tag(t) not in known]
+        self.txt_concepts.setPlainText("\n".join(current + tuple(added)))
+        self.analysis.drop(tags)
+        self.log_signal.emit(tr("project.log_proposals_added", count=len(added)))
+
     def _on_check_done(self, result):
         base_dir, issues = result
         if base_dir != self.base_dir:
             return   # il dataset è cambiato nel frattempo: i problemi non sono suoi
         self._show_issues(issues)
+        self.result_tabs.setCurrentIndex(0)
         self.issues_base = base_dir
         fixable = sum(1 for issue in issues if issue.fixable)
         summary = tr("project.results_summary", count=len(issues), fixable=fixable) if issues \
