@@ -315,3 +315,47 @@ class ProjectTaskThread(_BaseWorker):
             self.finished_signal.emit(None, str(e), False)
         else:
             self.finished_signal.emit(result, "", False)
+
+
+class DuplicateScanThread(_BaseWorker):
+    """Scansione di una o due cartelle per i duplicati (modalità avanzata). Con `use_embeddings` carica SigLIP
+    tramite il gestore (scaricando prima qualsiasi altro modello) per trovare anche le immagini simili."""
+    finished_signal = Signal(object, str, bool)   # (ScanResult, gruppi), errore ("" se ok), fermato
+
+    def __init__(self, folders: List[str], use_embeddings: bool, similar_threshold: float):
+        super().__init__()
+        self.folders = folders
+        self.use_embeddings = use_embeddings
+        self.similar_threshold = similar_threshold
+
+    def _progress(self, done: int, total: int, name: str):
+        self.progress_signal.emit(tr("dup.progress", done=done, total=total, file=name), done / max(total, 1) * 100)
+
+    def _scan(self):
+        from .config import EMBEDDING_CACHE_FILE, SIGLIP_MODEL
+        from .project.duplicate_scan import scan_folders
+        from .project.duplicates import find_duplicates
+        from .project.embedding_cache import EmbeddingCache
+
+        if not self.use_embeddings:
+            result = scan_folders(self.folders, None, None, "", self._progress, self._should_stop)
+            return result, find_duplicates(result.images, None, should_stop=self._should_stop)
+        device = "cuda" if vlm.cuda_available() else "cpu"
+        embedder = manager.get_siglip(device, self.progress_signal.emit, self.log_signal.emit, self._should_stop)
+        model_id = f"{SIGLIP_MODEL['repo']}@{SIGLIP_MODEL['revision']}"
+        os.makedirs(os.path.dirname(EMBEDDING_CACHE_FILE), exist_ok=True)
+        with EmbeddingCache(EMBEDDING_CACHE_FILE) as cache:
+            result = scan_folders(self.folders, embedder.embed_images, cache, model_id, self._progress,
+                                  self._should_stop)
+        return result, find_duplicates(result.images, result.vectors, similar_threshold=self.similar_threshold,
+                                       should_stop=self._should_stop)
+
+    def run(self):
+        try:
+            outcome = self._scan()
+        except InterruptedError:
+            self.finished_signal.emit(None, "", True)
+        except Exception as e:
+            self.finished_signal.emit(None, str(e), False)
+        else:
+            self.finished_signal.emit(outcome, "", False)
