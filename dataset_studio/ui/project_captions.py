@@ -19,7 +19,7 @@ from ..project.consistency import read_tag_texts
 from ..project.format_profiles import LAYOUTS, PROFILES, ExportResult, character_keys, export_dataset
 from ..project.operations import OperationResult, apply_tag_edits, tag_file_mtimes
 from ..project.project_file import Project
-from .caption_view import CaptionRow, plan_additions
+from .caption_view import CaptionRow, plan_caption_edits
 
 
 def _tagger_csv(title: str) -> str:
@@ -129,7 +129,7 @@ class CaptionActionsMixin:
         result = self.captions.result
         if result is None or result.base_dir != self.base_dir or self._running():
             return
-        edits = plan_additions(rows)
+        edits = plan_caption_edits(rows)
         answer = QMessageBox.question(self._widget(), tr("captions.box"),
                                       tr("captions.apply_confirm", count=len(rows), files=len(edits)),
                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

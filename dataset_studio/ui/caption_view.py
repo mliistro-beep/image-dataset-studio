@@ -1,8 +1,9 @@
 # Image Dataset Studio — Copyright (C) 2026 Mauro Liistro
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Vista «Caption ↔ tag» (scheda Progetto, fase 5): contraddizioni tra caption e tag (da correggere a mano) e
-tag nominati solo dalla caption, proposti da aggiungere ma mai spuntati in partenza (misura del 02/12: molti sono
-falsi)."""
+"""Vista «Caption ↔ tag» (scheda Progetto, fase 5): contraddizioni tra caption e tag e tag nominati solo dalla
+caption. Nessuna riga arriva spuntata (misura del 02/12: molti tag estratti sono falsi): spuntare una
+contraddizione vuol dire «ha ragione la caption» (i tag in disaccordo si sostituiscono), spuntare un'aggiunta la
+scrive nei tag."""
 import dataclasses
 import html
 import os
@@ -35,12 +36,15 @@ def caption_rows(result: CaptionResult) -> List[CaptionRow]:
     return sorted(rows, key=lambda r: (r.kind != "contradiction", r.txt, r.from_caption))
 
 
-def plan_additions(rows: Iterable[CaptionRow]) -> Edits:
+def plan_caption_edits(rows: Iterable[CaptionRow]) -> Edits:
+    """Le modifiche per file delle righe spuntate: aggiunte, e per le contraddizioni i tag della caption al
+    posto di quelli scritti."""
     adds: Dict[str, List[str]] = {}
+    removes: Dict[str, List[str]] = {}
     for row in rows:
-        if row.kind == "add":
-            adds.setdefault(row.txt, []).extend(row.from_caption)
-    return {txt: (tuple(tags), ()) for txt, tags in adds.items()}
+        adds.setdefault(row.txt, []).extend(row.from_caption)
+        removes.setdefault(row.txt, []).extend(row.from_tags if row.kind == "contradiction" else ())
+    return {txt: (tuple(dict.fromkeys(adds[txt])), tuple(dict.fromkeys(removes[txt]))) for txt in adds}
 
 
 def summary_text(result: CaptionResult) -> str:
@@ -74,9 +78,6 @@ class CaptionTabs(ProposalPage):
     def row_tag(self, row: CaptionRow) -> str:
         return row.from_caption[0] if row.kind == "add" else tr("captions.kind_contradiction")
 
-    def row_checkable(self, row: CaptionRow) -> bool:
-        return row.kind == "add"
-
     def preview_html(self, row: CaptionRow) -> str:
         check = next((c for c in (self.result.checks if self.result else ()) if c.txt == row.txt), None)
         caption = html.escape(check.caption.strip()).replace("\n", "<br>") if check else ""
@@ -93,13 +94,16 @@ class CaptionTabs(ProposalPage):
         self.set_rows(caption_rows(result) if result else [], summary_text(result) if result else None)
 
     def drop(self, applied: Tuple[CaptionRow, ...], txt_mtimes: Mapping[str, int]) -> None:
-        """Toglie dall'elenco le aggiunte applicate; le altre righe tengono la spunta scelta."""
+        """Toglie dall'elenco le righe applicate; le altre tengono la spunta scelta."""
         if self.result is None:
             return
         states = self.states()
-        done = {(row.txt, row.from_caption[0]) for row in applied}
+        added = {(row.txt, row.from_caption[0]) for row in applied if row.kind == "add"}
+        resolved = {(row.txt, row.from_caption, row.from_tags) for row in applied if row.kind == "contradiction"}
         checks = tuple(dataclasses.replace(c, comparison=dataclasses.replace(
-            c.comparison, missing=tuple(t for t in c.comparison.missing if (c.txt, t) not in done)))
+            c.comparison,
+            missing=tuple(t for t in c.comparison.missing if (c.txt, t) not in added),
+            contradictions=tuple(pair for pair in c.comparison.contradictions if (c.txt, *pair) not in resolved)))
             for c in self.result.checks)
         self.result = dataclasses.replace(self.result, checks=checks,
                                           txt_mtimes={**self.result.txt_mtimes, **txt_mtimes})
