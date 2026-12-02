@@ -44,3 +44,18 @@ def test_the_danbooru_data_downloaded_by_the_app_is_credited():
 
     credited = {repo for credit in config.MODEL_CREDITS for repo in credit["repos"]}
     assert DATASET_REPO in credited
+
+
+def test_the_advanced_mode_models_are_credited():
+    repos = {config.SIGLIP_MODEL["repo"], config.ANIME_AESTHETIC_MODEL["repo"], config.PHOTO_AESTHETIC_MODEL["repo"],
+             "discus0434/aesthetic-predictor-v2-5"}
+    credited = {repo for credit in config.MODEL_CREDITS for repo in credit["repos"]}
+
+    assert sorted(repos - credited) == []
+
+
+def test_the_photo_aesthetic_head_is_pinned_to_a_commit_and_a_hash():
+    info = config.PHOTO_AESTHETIC_MODEL
+
+    assert "/main/" not in info["head_url"] and len(info["head_sha256"]) == 64
+    assert len(config.ANIME_AESTHETIC_MODEL["revision"]) == 40 and len(info["revision"]) == 40

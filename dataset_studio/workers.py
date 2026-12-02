@@ -359,3 +359,54 @@ class DuplicateScanThread(_BaseWorker):
             self.finished_signal.emit(None, str(e), False)
         else:
             self.finished_signal.emit(outcome, "", False)
+
+
+class DatasetReviewThread(_BaseWorker):
+    """Varietà e qualità del dataset aperto (modalità avanzata). Con `use_embeddings` usa SigLIP; con
+    `aesthetic` ("anime" o "photo") carica poi il modello estetico, che prende il posto di SigLIP in memoria."""
+    finished_signal = Signal(object, str, bool)   # ReviewResult, errore ("" se ok), fermato
+
+    def __init__(self, base_dir: str, lora_type: str, vocab, use_embeddings: bool, aesthetic: str):
+        super().__init__()
+        self.base_dir = base_dir
+        self.lora_type = lora_type
+        self.vocab = vocab
+        self.use_embeddings = use_embeddings
+        self.aesthetic = aesthetic
+
+    def _progress(self, stage: str, done: int, total: int, name: str):
+        self.progress_signal.emit(tr(f"review.progress_{stage}", done=done, total=total, file=name),
+                                  done / max(total, 1) * 100)
+
+    def _get_scorer(self, device: str):
+        scorer = manager.get_aesthetic(self.aesthetic, device, self.progress_signal.emit, self.log_signal.emit,
+                                       self._should_stop)
+        return scorer.score_images
+
+    def _review(self):
+        from .config import EMBEDDING_CACHE_FILE, SIGLIP_MODEL
+        from .project.dataset_review import review_dataset
+        from .project.embedding_cache import EmbeddingCache
+
+        device = "cuda" if vlm.cuda_available() else "cpu"
+        get_scorer = (lambda: self._get_scorer(device)) if self.aesthetic in ("anime", "photo") else None
+        args = (self.base_dir, self.lora_type, self.vocab)
+        if not self.use_embeddings:
+            return review_dataset(*args, None, None, "", get_scorer, self.aesthetic, self._progress,
+                                  self._should_stop)
+        embedder = manager.get_siglip(device, self.progress_signal.emit, self.log_signal.emit, self._should_stop)
+        model_id = f"{SIGLIP_MODEL['repo']}@{SIGLIP_MODEL['revision']}"
+        os.makedirs(os.path.dirname(EMBEDDING_CACHE_FILE), exist_ok=True)
+        with EmbeddingCache(EMBEDDING_CACHE_FILE) as cache:
+            return review_dataset(*args, embedder.embed_images, cache, model_id, get_scorer, self.aesthetic,
+                                  self._progress, self._should_stop)
+
+    def run(self):
+        try:
+            outcome = self._review()
+        except InterruptedError:
+            self.finished_signal.emit(None, "", True)
+        except Exception as e:
+            self.finished_signal.emit(None, str(e), False)
+        else:
+            self.finished_signal.emit(outcome, "", False)

@@ -42,7 +42,7 @@ class Contradiction:
     minority: Tuple[Tuple[str, Tuple[str, ...]], ...]   # (tag, file in cui compare)
 
 
-def _image_tags(text: str) -> Dict[str, str]:
+def image_tags(text: str) -> Dict[str, str]:
     """Forma di confronto → forma scritta, per tutte le righe di un .txt."""
     tags: Dict[str, str] = {}
     for line in text.split("\n"):
@@ -58,7 +58,7 @@ def tag_stats(files: Mapping[str, str]) -> Tuple[TagStat, ...]:
     written: Dict[str, str] = {}
     where: Dict[str, List[str]] = {}
     for name in sorted(files):
-        for key, tag in _image_tags(files[name]).items():
+        for key, tag in image_tags(files[name]).items():
             written.setdefault(key, tag)
             where.setdefault(key, []).append(name)
     stats = [TagStat(written[key], len(names), tuple(names)) for key, names in where.items()]
@@ -67,7 +67,7 @@ def tag_stats(files: Mapping[str, str]) -> Tuple[TagStat, ...]:
 
 def count_images(files: Mapping[str, str]) -> int:
     """Immagini con almeno un tag: un .txt vuoto, con solo un BOM o solo virgole non conta."""
-    return sum(1 for text in files.values() if _image_tags(text))
+    return sum(1 for text in files.values() if image_tags(text))
 
 
 def isolated_tags(stats: Tuple[TagStat, ...], images: int) -> Tuple[TagStat, ...]:

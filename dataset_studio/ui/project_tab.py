@@ -11,7 +11,7 @@ from typing import Any, Callable, DefaultDict, List, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget
 )
 
@@ -23,20 +23,23 @@ from ..model_manager import manager
 from ..project.concepts import with_group_tags
 from ..project.consistency import read_tag_texts
 from ..project.dataset_check import Issue, check_folder
+from ..project.dataset_review import ReviewResult
 from ..project.lora_profiles import DatasetAnalysis, analyze_texts
 from ..project.omit_filter import normalize_tag
 from ..project.operations import OperationResult, apply_fixes, apply_omit_filter, apply_strip_implied
 from ..project.project_file import (
     LORA_TYPES, Project, ProjectFileError, load_project, parse_concepts, save_project
 )
-from ..workers import ProjectTaskThread
+from ..workers import DatasetReviewThread, ProjectTaskThread
 from .analysis_view import AnalysisTabs
+from .review_view import ReviewTabs
 from .tag_group_tree import TagGroupTree
 from .widgets import SidebarScrollArea
 
 SIDEBAR_WIDTH = 360
 _CONCEPTS_HEIGHT = 90
 _GROUPS_HEIGHT = 200
+AESTHETIC_KINDS = ("none", "anime", "photo")
 
 
 def _set_text_silently(entry: QLineEdit, text: str) -> None:
@@ -57,7 +60,7 @@ class ProjectTab(QWidget):
         self.project: Optional[Project] = None
         self.project_error = ""
         self.advanced = False
-        self.worker: Optional[ProjectTaskThread] = None
+        self.worker: Optional[Any] = None   # ProjectTaskThread o DatasetReviewThread
         self.issues: List[Issue] = []
         self.issues_base = ""   # dataset a cui si riferiscono i problemi mostrati
         self._loading = False
@@ -80,6 +83,7 @@ class ProjectTab(QWidget):
         side.addWidget(self._build_project_box())
         side.addWidget(self._build_filter_box())
         side.addWidget(self._build_check_box())
+        side.addWidget(self._build_review_box())
         side.addStretch()
         main.addWidget(SidebarScrollArea(sidebar, SIDEBAR_WIDTH))
         main.addWidget(self._build_results_box(), 1)
@@ -154,6 +158,30 @@ class ProjectTab(QWidget):
         layout.addWidget(self.btn_stop)
         return box
 
+    def _build_review_box(self) -> QGroupBox:
+        box = QGroupBox(tr("review.box"))
+        layout = QVBoxLayout(box)
+        self.chk_review_siglip = QCheckBox(tr("review.use_siglip"))
+        self.chk_review_siglip.setToolTip(tr("review.use_siglip_tip"))
+        self.chk_review_siglip.setChecked(True)
+        layout.addWidget(self.chk_review_siglip)
+        form = QFormLayout()
+        self.combo_aesthetic = QComboBox()
+        for kind in AESTHETIC_KINDS:
+            self.combo_aesthetic.addItem(tr(f"review.aesthetic_{kind}"), kind)
+        self.combo_aesthetic.setToolTip(tr("review.aesthetic_tip"))
+        form.addRow(tr("review.aesthetic"), self.combo_aesthetic)
+        layout.addLayout(form)
+        self.btn_review = QPushButton(tr("review.run"))
+        self.btn_review.setToolTip(tr("review.run_tip"))
+        self.btn_review.clicked.connect(self._run_review)
+        layout.addWidget(self.btn_review)
+        self.lbl_review_progress = QLabel()
+        self.lbl_review_progress.setWordWrap(True)
+        self.lbl_review_progress.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        layout.addWidget(self.lbl_review_progress)
+        return box
+
     def _build_results_box(self) -> QGroupBox:
         box = QGroupBox(tr("project.results_box"))
         outer = QVBoxLayout(box)
@@ -165,6 +193,8 @@ class ProjectTab(QWidget):
         self.analysis = AnalysisTabs(box)
         self.analysis.proposals_accepted.connect(self._add_proposals)
         self.analysis.install(self.result_tabs)
+        self.review = ReviewTabs(box)
+        self.review.install(self.result_tabs)
         outer.addWidget(self.result_tabs)
         self.lbl_results = QLabel(tr("project.results_none"))
         self.lbl_results.setWordWrap(True)
@@ -195,6 +225,7 @@ class ProjectTab(QWidget):
         self._fill_form(self.project or Project())
         self._show_issues([])
         self.analysis.clear()
+        self.review.clear()
         self.lbl_results.setText(tr("project.results_none"))
         if self.advanced:   # spenta, i campi Batch restano come nella modalità di base
             self._apply_trigger()
@@ -293,6 +324,8 @@ class ProjectTab(QWidget):
         self.btn_strip.setEnabled(usable and strippable > 0 and self.vocab is not None)
         self.btn_vocab.setEnabled(not running)
         self.btn_stop.setEnabled(running)
+        for review_widget in (self.btn_review, self.chk_review_siglip, self.combo_aesthetic):
+            review_widget.setEnabled(usable and not self.project_error)
         for widget in (self.combo_type, self.entry_trigger, self.txt_concepts, self.tree_groups):
             widget.setEnabled(bool(self.base_dir) and not running and not self.project_error)
 
@@ -302,14 +335,19 @@ class ProjectTab(QWidget):
                 and self.tab_tag.widget_massedit.maybe_save())
 
     def _start(self, task: Callable, on_done: Callable[[Any], None], writes: bool):
+        self._launch(lambda: ProjectTaskThread(task), on_done, writes)
+
+    def _launch(self, make_worker: Callable[[], Any], on_done: Callable[[Any], None], writes: bool):
+        """Avvia il worker creato da `make_worker` (ProjectTaskThread o DatasetReviewThread: stessi segnali)."""
         if self._running() or manager.busy():
             QMessageBox.information(self, tr("common.busy_title"), tr("common.busy_body"))
             return
         if writes and not self._user_text_saved():
             return
         self._lock_batch_tabs(True)
-        self.worker = ProjectTaskThread(task)
+        self.worker = make_worker()
         self.worker.log_signal.connect(self.log_signal)
+        self.worker.progress_signal.connect(lambda text, _pct: self.lbl_review_progress.setText(text))
         self.worker.finished_signal.connect(lambda result, error, stopped: self._on_done(
             result, error, stopped, on_done, writes))
         manager.register_worker(self.worker)
@@ -319,6 +357,7 @@ class ProjectTab(QWidget):
     def _on_done(self, result, error: str, stopped: bool, on_done: Callable[[Any], None], writes: bool):
         if self.worker is not None:
             self.worker.wait()
+        self.lbl_review_progress.setText("")
         self._lock_batch_tabs(False)
         self._update_controls()
         if writes:
@@ -388,6 +427,27 @@ class ProjectTab(QWidget):
                                 isolated=len(analysis.isolated), proposals=len(analysis.proposals)))
         tab = self.analysis.proposals_page if analysis.proposals else self.analysis.consistency
         self.result_tabs.setCurrentWidget(tab)
+
+    def _run_review(self):
+        base_dir, vocab = self.base_dir, self.vocab
+        lora_type = (self.project or Project()).lora_type
+        use_siglip = self.chk_review_siglip.isChecked()
+        kind = self.combo_aesthetic.currentData()
+        if vocab is None:
+            self.log_signal.emit(tr("review.need_vocab"))
+        self._launch(lambda: DatasetReviewThread(base_dir, lora_type, vocab, use_siglip, kind),
+                     self._on_review_done, writes=False)
+
+    def _on_review_done(self, result: ReviewResult):
+        if result.base_dir != self.base_dir:
+            return   # il dataset è cambiato nel frattempo
+        self.review.show_review(result)
+        flagged = sum(1 for r in result.quality if r.issues)
+        self.log_signal.emit(tr("review.log_done", images=len(result.quality), flagged=flagged,
+                                repeated=len(result.variety.repeated)))
+        for path, error in result.scan.errors + result.aesthetic_errors:
+            self.log_signal.emit(tr("project.log_file_error", file=os.path.basename(path), error=error))
+        self.result_tabs.setCurrentWidget(self.review.quality_page if flagged else self.review.variety)
 
     def _add_proposals(self, tags: tuple):
         """Le proposte spuntate si aggiungono ai concetti scritti (il progetto si salva da solo)."""

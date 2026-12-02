@@ -6,8 +6,8 @@ from typing import Any, Optional
 
 from PySide6.QtCore import QObject, Signal
 
-from .config import AVAILABLE_MODELS, SIGLIP_MODEL, VLM_MODELS
-from .engines import siglip, wd14, vlm
+from .config import ANIME_AESTHETIC_MODEL, AVAILABLE_MODELS, PHOTO_AESTHETIC_MODEL, SIGLIP_MODEL, VLM_MODELS
+from .engines import aesthetic, siglip, wd14, vlm
 from .i18n import tr
 
 
@@ -18,7 +18,7 @@ class ModelManager(QObject):
     def __init__(self):
         super().__init__()
         self._lock = threading.RLock()
-        self.kind: Optional[str] = None   # None | "wd14" | "vlm" | "siglip"
+        self.kind: Optional[str] = None   # None | "wd14" | "vlm" | "siglip" | "aesthetic"
         self.key: Optional[str] = None
         self.model: Any = None   # WD14Model o VLMBackend, secondo self.kind
         self._workers = []
@@ -114,9 +114,37 @@ class ModelManager(QObject):
             self.status_changed.emit(self.describe())
             return self.model
 
+    def get_aesthetic(self, variant: str, device: str, progress_cb, log_cb, should_stop=lambda: False):
+        """Ritorna il modello estetico ("anime" o "photo"), scaricando prima qualsiasi altro modello.
+        InterruptedError se fermato."""
+        with self._lock:
+            key = "anime" if variant == "anime" else f"photo@{device}"
+            if self.is_loaded("aesthetic", key):
+                return self.model
+            # Prima le dipendenze: senza torch non serve scaricare il modello già in memoria
+            missing = vlm.vlm_dependencies_missing() if variant != "anime" else None
+            if missing:
+                raise ImportError(missing)
+            self.unload(log_cb)
+            scorer = aesthetic.AnimeAestheticScorer() if variant == "anime" \
+                else aesthetic.PhotoAestheticScorer(device)
+            try:
+                scorer.load(log_cb, progress_cb, should_stop)
+            except Exception:
+                scorer.unload()
+                raise
+            self.model = scorer
+            self.kind, self.key = "aesthetic", key
+            self.status_changed.emit(self.describe())
+            return self.model
+
     def describe(self) -> str:
         if self.model is None or self.key is None:
             return ""
+        if self.kind == "aesthetic":
+            if self.key == "anime":
+                return ANIME_AESTHETIC_MODEL["label"]
+            return f"{PHOTO_AESTHETIC_MODEL['label']} [{self.key.split('@')[1].upper()}]"
         if self.kind == "siglip":
             return f"{SIGLIP_MODEL['label']} [{self.key.upper()}]"
         if self.kind == "wd14":
