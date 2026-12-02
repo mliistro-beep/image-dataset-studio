@@ -4,17 +4,26 @@ Desktop app (PySide6) to prepare LoRA training datasets: **WD14 tagging**, **nat
 
 *[Versione italiana più sotto](#italiano)*
 
-Current version: **1.0.0**, the first stable release. See the [CHANGELOG](CHANGELOG.md).
+Current version: **1.1.0**, with the new advanced mode. See the [CHANGELOG](CHANGELOG.md).
 
 ## Features
 
 | Tab | What it does |
 |---|---|
-| **Batch Tag (WD14)** | Auto-tagging with WD14 ConvNeXtV2 / SwinV2 / MOAT (ONNX). Confidence thresholds, rating/banned tag filters, min/max tags, trigger word, prepend/postpend, append or overwrite, manual review, plus a **Mass Tag Editor** (frequency table, bulk replace/add/delete). |
+| **Batch Tag (WD14)** | Auto-tagging with WD14 ConvNeXtV2 / SwinV2 / MOAT or WD v3 SwinV2 / ViT Large / EVA02 Large (ONNX). Confidence thresholds, rating/banned tag filters, min/max tags, trigger word, prepend/postpend, append or overwrite, manual review, plus a **Mass Tag Editor** (frequency table, bulk replace/add/delete). |
 | **Batch Caption (VLM)** | Natural-language captions with Florence-2, moondream2 or JoyCaption. Custom instruction with presets, prefix (trigger word), append/overwrite, find & replace across captions, and a clearly visible **ETA**. |
 | **Single Image / Prompt Extraction** | Drop, open or paste (Ctrl+V) an image and get tags, a description or both (tags first), ready to copy to the clipboard. Nothing is written to disk; the last 20 analyses of the session are kept in a history panel. |
 
 WD14 and the VLM are **never loaded in memory at the same time**: the app unloads one model before loading the other.
+
+### Advanced mode (🧪)
+
+The 🧪 switch in the header shows two more tabs; with it off, the app works as before.
+
+- **🧪 Project**: LoRA type and trigger word saved with the dataset; a concept filter (single tags or whole Danbooru tag groups, reversible); a dataset check; consistency analysis with proposals of tags to omit; variety and quality report with an optional aesthetic score; verification of uncertain tags with JoyCaption; caption ↔ tag comparison; export in a training format (Anima or generic); suggested repeats and epochs with a dataset TOML for sd-scripts and a command for Anima LoRA Studio; text search over the images.
+- **🧪 Duplicates**: identical, near-identical and similar images in one or two folders; the images you keep are copied to a new folder.
+
+Nothing in `original_dataset/` or in the source folders is modified, and every proposed change to the `.txt` files is applied only after you choose it.
 
 ### Hardware profiles for captioning
 
@@ -115,17 +124,26 @@ The AI models are **not** part of this repository and are subject to their own l
 
 Applicazione desktop (PySide6) per preparare dataset di training LoRA: **tagging WD14**, **caption in linguaggio naturale con VLM** ed **estrazione del prompt da una singola immagine**. Interfaccia in italiano, inglese, spagnolo, tedesco, francese, portoghese brasiliano, cinese semplificato e giapponese.
 
-Versione attuale: **1.0.0**, la prima versione stabile. Vedi il [CHANGELOG](CHANGELOG.md#italiano).
+Versione attuale: **1.1.0**, con la nuova modalità avanzata. Vedi il [CHANGELOG](CHANGELOG.md#italiano).
 
 ## Funzionalità
 
 | Scheda | Cosa fa |
 |---|---|
-| **Batch Tag (WD14)** | Auto-tagging con WD14 ConvNeXtV2 / SwinV2 / MOAT (ONNX). Soglie di confidenza, filtri rating/tag bannati, min/max tag, trigger word, prepend/postpend, append o sovrascrittura, revisione manuale e **Mass Tag Editor** (tabella frequenze, sostituzione/aggiunta/eliminazione in massa). |
+| **Batch Tag (WD14)** | Auto-tagging con WD14 ConvNeXtV2 / SwinV2 / MOAT o WD v3 SwinV2 / ViT Large / EVA02 Large (ONNX). Soglie di confidenza, filtri rating/tag bannati, min/max tag, trigger word, prepend/postpend, append o sovrascrittura, revisione manuale e **Mass Tag Editor** (tabella frequenze, sostituzione/aggiunta/eliminazione in massa). |
 | **Batch Caption (VLM)** | Caption in linguaggio naturale con Florence-2, moondream2 o JoyCaption. Istruzione personalizzabile con preset, prefisso (trigger word), append/sovrascrittura, trova e sostituisci su tutte le caption e **stima del tempo residuo** ben visibile. |
 | **Singola Immagine / Estrazione Prompt** | Trascina, apri o incolla (Ctrl+V) un'immagine e ottieni tag, descrizione o entrambi (prima i tag), pronti da copiare negli appunti. Nessun file viene scritto su disco; le ultime 20 analisi della sessione restano nello storico. |
 
 WD14 e il VLM **non vengono mai tenuti in memoria insieme**: l'app scarica un modello prima di caricare l'altro.
+
+### Modalità avanzata (🧪)
+
+L'interruttore 🧪 nell'intestazione mostra due schede in più; spento, l'app funziona come prima.
+
+- **🧪 Progetto**: tipo di LoRA e trigger word salvati con il dataset; filtro dei concetti (singoli tag o interi tag group di Danbooru, reversibile); controllo del dataset; analisi di coerenza con proposte di tag da omettere; varietà e qualità con punteggio estetico facoltativo; verifica dei tag incerti con JoyCaption; confronto caption ↔ tag; esportazione in un formato di training (Anima o generico); ripetizioni ed epoche suggerite con un TOML di dataset per sd-scripts e un comando per Anima LoRA Studio; ricerca testuale tra le immagini.
+- **🧪 Duplicati**: immagini identiche, quasi uguali e simili in una o due cartelle; le immagini tenute si copiano in una cartella nuova.
+
+Niente in `original_dataset/` o nelle cartelle sorgente viene modificato, e ogni modifica proposta ai `.txt` si applica solo dopo la tua scelta.
 
 ### Profili hardware per il captioning
 
