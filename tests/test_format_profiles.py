@@ -169,3 +169,11 @@ def test_export_removes_only_what_it_wrote_before(tmp_path):
     result = _export(base)
 
     assert (tmp_path / "dataset_anima" / "notes.md").read_text() == "mine" and result.removed == 2
+
+
+def test_only_a_folder_created_by_the_export_counts_as_an_export(tmp_path):
+    from dataset_studio.project.format_profiles import is_export_folder
+    base = _dataset(tmp_path, {"000.png": "smile"})
+    assert not is_export_folder(str(tmp_path / "dataset_anima"))
+    _export(base)
+    assert is_export_folder(str(tmp_path / "dataset_anima"))

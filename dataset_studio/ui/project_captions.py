@@ -44,6 +44,7 @@ class CaptionActionsMixin:
     _start: Callable[..., None]
     _running: Callable[[], bool]
     _log_result: Callable[[str, OperationResult], None]
+    _clear_training: Callable[[], None]
 
     def _widget(self) -> QWidget:
         return cast(QWidget, self)
@@ -156,6 +157,7 @@ class CaptionActionsMixin:
                     self._on_export_done, writes=False)
 
     def _on_export_done(self, result: ExportResult) -> None:
+        self._clear_training()   # i numeri e il comando di prima non valgono più per la cartella riscritta
         self.log_signal.emit(tr("format.log_done", count=result.written, folder=result.folder,
                                 without=result.without_tags, removed=result.removed))
         for name, error in result.errors:

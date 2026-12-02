@@ -412,6 +412,52 @@ class DatasetReviewThread(_BaseWorker):
             self.finished_signal.emit(outcome, "", False)
 
 
+class TextSearchThread(_BaseWorker):
+    """Ricerca testuale nel dataset aperto (modalità avanzata): SigLIP 2 per la frase e per le immagini (in cache
+    quelle già viste dalle fasi 4a e 4b)."""
+    finished_signal = Signal(object, str, bool)   # SearchResult, errore ("" se ok), fermato
+
+    def __init__(self, base_dir: str, query: str):
+        super().__init__()
+        self.base_dir = base_dir
+        self.query = query
+
+    def _progress(self, done: int, total: int, name: str):
+        self.progress_signal.emit(tr("search.progress", done=done, total=total, file=name),
+                                  done / max(total, 1) * 100)
+
+    def _search(self):
+        from .config import EMBEDDING_CACHE_FILE, SIGLIP_MODEL
+        from .dataset.layout import paths_for
+        from .project.duplicate_scan import scan_folders
+        from .project.embedding_cache import EmbeddingCache
+        from .project.text_search import SearchResult, rank_images
+
+        device = "cuda" if vlm.cuda_available() else "cpu"
+        embedder = manager.get_siglip(device, self.progress_signal.emit, self.log_signal.emit, self._should_stop)
+        model_id = f"{SIGLIP_MODEL['repo']}@{SIGLIP_MODEL['revision']}"
+        os.makedirs(os.path.dirname(EMBEDDING_CACHE_FILE), exist_ok=True)
+        with EmbeddingCache(EMBEDDING_CACHE_FILE) as cache:
+            scan = scan_folders([paths_for(self.base_dir)[0]], embedder.embed_images, cache, model_id,
+                                self._progress, self._should_stop)
+        if self._should_stop():
+            raise InterruptedError
+        paths = [image.path for image in scan.images]
+        hits = rank_images(embedder.embed_texts([self.query])[0], scan.vectors, paths) \
+            if paths and scan.vectors is not None else ()
+        return SearchResult(self.base_dir, self.query, hits, len(paths), scan.errors)
+
+    def run(self):
+        try:
+            outcome = self._search()
+        except InterruptedError:
+            self.finished_signal.emit(None, "", True)
+        except Exception as e:
+            self.finished_signal.emit(None, str(e), False)
+        else:
+            self.finished_signal.emit(outcome, "", False)
+
+
 class UncertainTagsThread(_BaseWorker):
     """Tag incerti del dataset aperto (modalità avanzata): WD14 raccoglie i tag nella fascia incerta, poi
     JoyCaption (solo CUDA) li giudica uno per uno. Si legge soltanto: le modifiche le applica l'utente."""

@@ -58,7 +58,8 @@ class ProposalPage(QWidget):
         self.lbl.setWordWrap(True)
         layout.addWidget(self.lbl)
         bar = QHBoxLayout()
-        bar.addWidget(QLabel(tr("proposals.filter")))
+        self.lbl_filter = QLabel(tr("proposals.filter"))
+        bar.addWidget(self.lbl_filter)
         self.combo_filter = QComboBox()
         self.combo_filter.setToolTip(tr("proposals.filter_tip"))
         self.combo_filter.currentIndexChanged.connect(lambda _i: self._apply_filter())
@@ -92,6 +93,11 @@ class ProposalPage(QWidget):
         self.thumbs.loaded.connect(self._on_thumbnail)
         self.table.itemChanged.connect(lambda _item: self._update_button())
         self._update_button()
+
+    def hide_actions(self) -> None:
+        """Per le pagine senza modifiche da applicare (ricerca): niente filtro, spunte né Applica."""
+        for widget in (self.lbl_filter, self.combo_filter, self.btn_check, self.btn_uncheck, self.btn_apply):
+            widget.hide()
 
     # --- da ridefinire -------------------------------------------------------------------------------------
     def empty_text(self) -> str:
