@@ -242,18 +242,21 @@ def ensure_model_files(repo_id: str, progress_cb, log_cb, should_stop,
     return onnx_path, csv_path
 
 
+def create_session(onnx_path: str):
+    """Sessione ONNX sulla GPU se disponibile (CUDA o ROCm), altrimenti sulla CPU."""
+    if ort is None:
+        raise ImportError(tr("wd14.ort_missing"))
+    providers = ['CUDAExecutionProvider', 'ROCMExecutionProvider', 'CPUExecutionProvider']
+    available_providers = ort.get_available_providers()
+    active_providers = [p for p in providers if p in available_providers]
+    return ort.InferenceSession(onnx_path, providers=active_providers)
+
+
 class WD14Model:
     """Sessione ONNX + etichette. Posseduto da ModelManager."""
 
     def __init__(self, onnx_path: str, csv_path: str):
-        if ort is None:
-            raise ImportError(tr("wd14.ort_missing"))
-
-        providers = ['CUDAExecutionProvider', 'ROCMExecutionProvider', 'CPUExecutionProvider']
-        available_providers = ort.get_available_providers()
-        active_providers = [p for p in providers if p in available_providers]
-
-        self.session = ort.InferenceSession(onnx_path, providers=active_providers)
+        self.session = create_session(onnx_path)
         # Il provider effettivo: se CUDA non si inizializza (es. cuDNN mancante) onnxruntime ripiega sulla CPU
         self.provider = self.session.get_providers()[0]
 

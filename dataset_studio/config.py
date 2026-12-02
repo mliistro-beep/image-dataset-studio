@@ -116,6 +116,23 @@ SIGLIP_MODEL = {
     "label": "SigLIP 2 base",
 }
 
+# Punteggio estetico facoltativo (modalità avanzata, analisi della qualità): uno per le illustrazioni anime,
+# uno per le foto. Commit fissi; la testa del predittore per foto è un file su GitHub con sha256 fissato.
+ANIME_AESTHETIC_MODEL = {
+    "repo": "deepghs/anime_aesthetic",
+    "revision": "a83ab545e1d2a869f1180b99b2a7dee22ec3b97e",
+    "subdir": "swinv2pv3_v0_448_ls0.2_x",
+    "label": "Anime aesthetic (SwinV2)",
+}
+PHOTO_AESTHETIC_MODEL = {
+    "repo": "google/siglip-so400m-patch14-384",
+    "revision": "9fdffc58afc957d1a03a25b10dba0329ab15c2a3",
+    "head_url": "https://raw.githubusercontent.com/discus0434/aesthetic-predictor-v2-5/"
+                "3125a9e1f275092432ffc336f2908eda812c373c/models/aesthetic_predictor_v2_5.pth",
+    "head_sha256": "a6caf256b3dc434273c98dcb12f6bf17c5d4fc647d8df11f038386923dd06220",
+    "label": "Aesthetic Predictor V2.5",
+}
+
 # Modelli VLM per il captioning in linguaggio naturale.
 # backend: chiave della classe in engines/vlm.py
 # revision: commit (o tag) fisso su HuggingFace, così un aggiornamento del repo non cambia il modello
@@ -186,6 +203,20 @@ MODEL_CREDITS: List[ModelCredit] = [
         "url": "https://huggingface.co/google/siglip2-base-patch16-224",
         "license": "Apache-2.0",
         "repos": ["google/siglip2-base-patch16-224"],
+    },
+    {
+        "name": "Anime aesthetic (SwinV2, swinv2pv3_v0_448_ls0.2_x)",
+        "author": "deepghs",
+        "url": "https://huggingface.co/deepghs/anime_aesthetic",
+        "license": "OpenRAIL",
+        "repos": ["deepghs/anime_aesthetic"],
+    },
+    {
+        "name": "Aesthetic Predictor V2.5 (SigLIP so400m, patch14-384)",
+        "author": "discus0434 · Google",
+        "url": "https://github.com/discus0434/aesthetic-predictor-v2-5",
+        "license": "AGPL-3.0 (head) · Apache-2.0 (SigLIP)",
+        "repos": ["discus0434/aesthetic-predictor-v2-5", "google/siglip-so400m-patch14-384"],
     },
     {
         # Dati, non un modello: alias, implicazioni e tag group, scaricati al primo uso (modalità avanzata)

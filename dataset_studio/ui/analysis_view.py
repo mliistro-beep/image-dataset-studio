@@ -19,12 +19,12 @@ from ..project.lora_profiles import DatasetAnalysis
 _FILES_SHOWN = 20
 
 
-def _files_text(files: Sequence[str]) -> str:
+def files_text(files: Sequence[str]) -> str:
     shown = ", ".join(files[:_FILES_SHOWN])
     return shown + (f" … (+{len(files) - _FILES_SHOWN})" if len(files) > _FILES_SHOWN else "")
 
 
-def _table(headers: List[str], stretch: int) -> QTableWidget:
+def make_table(headers: List[str], stretch: int) -> QTableWidget:
     table = QTableWidget(0, len(headers))
     table.setHorizontalHeaderLabels(headers)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -34,7 +34,7 @@ def _table(headers: List[str], stretch: int) -> QTableWidget:
     return table
 
 
-def _fill(table: QTableWidget, rows: List[Tuple[str, ...]]) -> None:
+def fill_table(table: QTableWidget, rows: List[Tuple[str, ...]]) -> None:
     table.setRowCount(len(rows))
     for row, values in enumerate(rows):
         for col, text in enumerate(values):
@@ -48,8 +48,8 @@ class AnalysisTabs(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.consistency = _table([tr("project.col_kind"), tr("project.col_tag"), tr("project.col_file")], 2)
-        self.frequencies = _table([tr("project.col_tag"), tr("project.col_images"), tr("project.col_share")], 0)
+        self.consistency = make_table([tr("project.col_kind"), tr("project.col_tag"), tr("project.col_file")], 2)
+        self.frequencies = make_table([tr("project.col_tag"), tr("project.col_images"), tr("project.col_share")], 0)
         self.proposals_page = QWidget()
         layout = QVBoxLayout(self.proposals_page)
         self.lbl_proposals = QLabel(tr("project.proposals_none"))
@@ -73,8 +73,8 @@ class AnalysisTabs(QWidget):
         self.show_analysis(None, "")
 
     def show_analysis(self, analysis: Optional[DatasetAnalysis], lora_label: str, has_vocab: bool = True) -> None:
-        _fill(self.consistency, self._consistency_rows(analysis) if analysis else [])
-        _fill(self.frequencies, [(s.tag, str(s.count), f"{100 * s.count / analysis.images:.0f}%")
+        fill_table(self.consistency, self._consistency_rows(analysis) if analysis else [])
+        fill_table(self.frequencies, [(s.tag, str(s.count), f"{100 * s.count / analysis.images:.0f}%")
                                  for s in analysis.stats] if analysis and analysis.images else [])
         self.list_proposals.clear()
         for tag in analysis.proposals if analysis else ():
@@ -101,8 +101,8 @@ class AnalysisTabs(QWidget):
             for tag, files in c.minority:
                 detail = tr("project.contradiction_detail", tag=tag, count=len(files), dominant=c.dominant,
                             dominant_count=c.dominant_count)
-                rows.append((tr("project.kind_contradiction"), detail, _files_text(files)))
-        rows += [(tr("project.kind_isolated"), s.tag, _files_text(s.files)) for s in analysis.isolated]
+                rows.append((tr("project.kind_contradiction"), detail, files_text(files)))
+        rows += [(tr("project.kind_isolated"), s.tag, files_text(s.files)) for s in analysis.isolated]
         return rows
 
     def drop(self, tags: Sequence[str]) -> None:
