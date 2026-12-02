@@ -410,3 +410,78 @@ class DatasetReviewThread(_BaseWorker):
             self.finished_signal.emit(None, str(e), False)
         else:
             self.finished_signal.emit(outcome, "", False)
+
+
+class UncertainTagsThread(_BaseWorker):
+    """Tag incerti del dataset aperto (modalità avanzata): WD14 raccoglie i tag nella fascia incerta, poi
+    JoyCaption (solo CUDA) li giudica uno per uno. Si legge soltanto: le modifiche le applica l'utente."""
+    finished_signal = Signal(object, str, bool)   # UncertainResult, errore ("" se ok), fermato
+
+    def __init__(self, base_dir: str, tagger_title: str, excluded: tuple):
+        super().__init__()
+        self.base_dir = base_dir
+        self.tagger_title = tagger_title
+        self.excluded = excluded
+
+    def _progress(self, stage: str, done: int, total: int, name: str):
+        self.progress_signal.emit(tr(f"uncertain.progress_{stage}", done=done, total=total, file=name),
+                                  done / max(total, 1) * 100)
+
+    @staticmethod
+    def _load(path: str) -> Image.Image:
+        with Image.open(path) as img:
+            img.load()
+            return flatten_to_rgb(img)
+
+    def _check(self):
+        from .project.consistency import read_tag_texts
+        from .project.uncertain_tags import UncertainResult, judge_items
+
+        if not vlm.cuda_available():
+            raise RuntimeError(tr("uncertain.need_cuda"))
+        texts = read_tag_texts(self.base_dir, self._should_stop)
+        # In un metodo a parte: all'uscita il riferimento alla sessione ONNX sparisce, così get_vlm la libera
+        # davvero prima di caricare JoyCaption (manager.unload toglie solo il suo riferimento)
+        items, read, errors = self._collect(texts)
+        mtimes = self._txt_mtimes(texts)
+        self.log_signal.emit(tr("uncertain.log_collected", count=len(items), images=read))
+        if not items:
+            return UncertainResult(self.base_dir, read, (), tuple(errors), mtimes)
+        judge = manager.get_vlm("joycaption", "cuda", False, self.progress_signal.emit, self.log_signal.emit,
+                                self._should_stop)
+        checks, judge_errors = judge_items(
+            items, lambda path, questions: judge.yes_no_margins(self._load(path), questions),
+            self._progress, self._should_stop)
+        return UncertainResult(self.base_dir, read, checks, tuple(errors + judge_errors), mtimes)
+
+    def _collect(self, texts):
+        from .project.uncertain_tags import collect_dataset
+
+        tagger = manager.get_wd14(self.tagger_title, self.progress_signal.emit, self.log_signal.emit,
+                                  self._should_stop)
+        if tagger is None:
+            raise InterruptedError
+        size = AVAILABLE_MODELS[self.tagger_title]["size"]
+        return collect_dataset(
+            self.base_dir, texts, lambda path: wd14.infer_probs(tagger.session, wd14.preprocess_image(path, size)[1]),
+            tagger.tags_data, self.excluded, self._progress, self._should_stop)
+
+    def _txt_mtimes(self, texts) -> dict:
+        from .config import TAGS_DIR
+        mtimes = {}
+        for name in texts:
+            try:
+                mtimes[name] = os.stat(os.path.join(self.base_dir, TAGS_DIR, name)).st_mtime_ns
+            except OSError:
+                pass
+        return mtimes
+
+    def run(self):
+        try:
+            outcome = self._check()
+        except InterruptedError:
+            self.finished_signal.emit(None, "", True)
+        except Exception as e:
+            self.finished_signal.emit(None, str(e), False)
+        else:
+            self.finished_signal.emit(outcome, "", False)

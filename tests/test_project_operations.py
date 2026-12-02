@@ -7,7 +7,7 @@ from dataset_studio.config import CAPTIONS_DIR, TAGS_DIR
 from dataset_studio.project import operations
 from dataset_studio.danbooru.vocab import TagGroup, TagSection, TagVocabulary
 from dataset_studio.project.concepts import with_group_tags
-from dataset_studio.project.operations import apply_fixes, apply_omit_filter, apply_strip_implied
+from dataset_studio.project.operations import apply_fixes, apply_omit_filter, apply_strip_implied, apply_tag_edits
 from dataset_studio.project.project_file import Project
 from dataset_studio.project.store import CaptionStore
 
@@ -201,3 +201,59 @@ def test_with_group_tags_also_matches_the_aliases_of_the_omitted_concepts():
     concepts = with_group_tags(project, vocab).omit_concepts
 
     assert {"blonde hair", "gold hair", "foo", "bar"} <= set(concepts)
+
+
+def test_tag_edits_add_and_remove_per_file(tmp_path):
+    write_tags(tmp_path, "000.txt", "ohwx, 1girl, smile")
+    write_tags(tmp_path, "001.txt", "ohwx, solo")
+
+    result = apply_tag_edits(str(tmp_path), {"000.txt": (("blue_eyes",), ("smile",)), "001.txt": ((), ("ohwx",))},
+                             ("ohwx",), never_stop)
+
+    assert read_tags(tmp_path, "000.txt") == "ohwx, 1girl, blue eyes"
+    assert read_tags(tmp_path, "001.txt") == "ohwx, solo"
+    assert (result.changed, result.errors) == (1, [])
+
+
+def test_tag_edits_on_a_filtered_file_change_the_full_text_too(tmp_path):
+    write_tags(tmp_path, "000.txt", "ohwx, 1girl, smile, hat")
+    apply_omit_filter(str(tmp_path), Project(omit_concepts=("hat",)), never_stop)
+
+    apply_tag_edits(str(tmp_path), {"000.txt": (("outdoors",), ("smile",))}, (), never_stop)
+    apply_omit_filter(str(tmp_path), Project(omit_concepts=()), never_stop)
+
+    assert read_tags(tmp_path, "000.txt") == "ohwx, 1girl, hat, outdoors"
+
+
+def test_tag_edits_report_a_missing_file_and_go_on(tmp_path):
+    write_tags(tmp_path, "001.txt", "1girl")
+
+    result = apply_tag_edits(str(tmp_path), {"000.txt": (("smile",), ()), "001.txt": (("smile",), ())}, (),
+                             never_stop)
+
+    assert read_tags(tmp_path, "001.txt") == "1girl, smile"
+    assert result.changed == 1 and [name for name, _ in result.errors] == ["000.txt"]
+
+
+def test_tag_edits_stop_before_the_next_file(tmp_path):
+    write_tags(tmp_path, "000.txt", "1girl")
+
+    with pytest.raises(InterruptedError):
+        apply_tag_edits(str(tmp_path), {"000.txt": (("smile",), ())}, (), lambda: True)
+    assert read_tags(tmp_path, "000.txt") == "1girl"
+
+
+def test_tag_edits_skip_a_file_changed_after_the_check(tmp_path):
+    import os
+    write_tags(tmp_path, "000.txt", "1girl")
+    write_tags(tmp_path, "001.txt", "1girl")
+    seen = {n: os.stat(tmp_path / TAGS_DIR / n).st_mtime_ns for n in ("000.txt", "001.txt")}
+    write_tags(tmp_path, "000.txt", "1girl, edited by hand")
+    os.utime(tmp_path / TAGS_DIR / "000.txt", ns=(seen["000.txt"] + 10**9, seen["000.txt"] + 10**9))
+
+    result = apply_tag_edits(str(tmp_path), {"000.txt": (("smile",), ()), "001.txt": (("smile",), ())}, (),
+                             never_stop, seen)
+
+    assert read_tags(tmp_path, "000.txt") == "1girl, edited by hand"
+    assert read_tags(tmp_path, "001.txt") == "1girl, smile"
+    assert result.changed == 1 and [name for name, _ in result.errors] == ["000.txt"]
