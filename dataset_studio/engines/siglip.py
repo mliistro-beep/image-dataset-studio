@@ -21,6 +21,14 @@ except ImportError:
     torch = None
 
 
+TEXT_TOKENS = 64   # lunghezza del testo con cui SigLIP è stato addestrato: più lungo si tronca
+
+
+def prepare_texts(texts: List[str]) -> List[str]:
+    """SigLIP 2 è addestrato su testo in minuscolo (scheda del modello): "A Woman" darebbe un ordine peggiore."""
+    return [text.lower() for text in texts]
+
+
 def pooled(output: Any) -> Any:
     """transformers 5 restituisce un oggetto con pooler_output, le versioni precedenti direttamente il tensore."""
     return getattr(output, "pooler_output", output)
@@ -52,6 +60,16 @@ class SiglipEmbedder:
                   for k, v in inputs.items()}
         with torch.no_grad():
             features = pooled(self.model.get_image_features(**inputs)).float()
+        features = features / features.norm(dim=-1, keepdim=True)
+        return features.cpu().numpy().astype(np.float32)
+
+    def embed_texts(self, texts: List[str]) -> np.ndarray:
+        """Embedding normalizzati (float32) delle frasi: SigLIP è addestrato con padding fisso a 64 token."""
+        inputs = self.processor(text=prepare_texts(texts), padding="max_length", max_length=TEXT_TOKENS,
+                                truncation=True, return_tensors="pt")
+        inputs = {k: v.to(self.device) for k, v in inputs.items()}
+        with torch.no_grad():
+            features = pooled(self.model.get_text_features(**inputs)).float()
         features = features / features.norm(dim=-1, keepdim=True)
         return features.cpu().numpy().astype(np.float32)
 

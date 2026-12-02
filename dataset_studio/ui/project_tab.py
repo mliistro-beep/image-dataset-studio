@@ -38,7 +38,9 @@ from ..workers import DatasetReviewThread, ProjectTaskThread, UncertainTagsThrea
 from .analysis_view import AnalysisTabs
 from .caption_view import CaptionTabs
 from .project_captions import CaptionActionsMixin
+from .project_training import TrainingActionsMixin
 from .review_view import ReviewTabs
+from .search_view import SearchTabs
 from .tag_group_tree import TagGroupTree
 from .uncertain_view import UncertainTabs
 from .widgets import SidebarScrollArea
@@ -56,7 +58,7 @@ def _set_text_silently(entry: QLineEdit, text: str) -> None:
     entry.blockSignals(False)
 
 
-class ProjectTab(CaptionActionsMixin, QWidget):
+class ProjectTab(CaptionActionsMixin, TrainingActionsMixin, QWidget):
     log_signal = Signal(str)
 
     def __init__(self, tab_tag, tab_caption, parent=None):
@@ -93,6 +95,8 @@ class ProjectTab(CaptionActionsMixin, QWidget):
         side.addWidget(self._build_review_box())
         side.addWidget(self._build_uncertain_box())
         side.addWidget(self._build_caption_box())
+        side.addWidget(self._build_training_box())
+        side.addWidget(self._build_search_box())
         # Avanzamento del lavoro in corso (analisi, tag incerti, operazioni sui file)
         self.lbl_progress = QLabel()
         self.lbl_progress.setWordWrap(True)
@@ -239,6 +243,8 @@ class ProjectTab(CaptionActionsMixin, QWidget):
         self.captions = CaptionTabs(box)
         self.captions.edits_accepted.connect(self._apply_captions)
         self.captions.install(self.result_tabs)
+        self.search = SearchTabs(box)
+        self.search.install(self.result_tabs)
         outer.addWidget(self.result_tabs)
         self.lbl_results = QLabel(tr("project.results_none"))
         self.lbl_results.setWordWrap(True)
@@ -272,6 +278,8 @@ class ProjectTab(CaptionActionsMixin, QWidget):
         self.review.clear()
         self.uncertain.clear()
         self.captions.clear()
+        self.search.clear()
+        self._clear_training()
         self.lbl_results.setText(tr("project.results_none"))
         if self.advanced:   # spenta, i campi Batch restano come nella modalità di base
             self._apply_trigger()
@@ -315,6 +323,7 @@ class ProjectTab(CaptionActionsMixin, QWidget):
             return
         self.project = project
         self.lbl_project_status.setText(tr("project.status_saved"))
+        self._clear_training()   # tipo di LoRA e trigger word cambiano ripetizioni e comando
         self._apply_trigger()
 
     def set_advanced(self, enabled: bool):
@@ -378,6 +387,7 @@ class ProjectTab(CaptionActionsMixin, QWidget):
         self.btn_uncertain.setEnabled(usable and not self.project_error)
         self.uncertain.set_apply_allowed(usable and not self.project_error)
         self._caption_controls(usable)
+        self._training_controls(usable)
         for widget in (self.combo_type, self.entry_trigger, self.entry_series, self.entry_artist, self.txt_concepts,
                        self.tree_groups):
             widget.setEnabled(bool(self.base_dir) and not running and not self.project_error)

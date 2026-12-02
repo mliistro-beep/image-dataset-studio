@@ -114,6 +114,7 @@ def _read(path: str) -> str:
 
 
 _MARKER_HEADER = "Image Dataset Studio"
+_LAYOUT_PREFIX = "layout="
 
 
 def _prepare_folder(folder: str) -> Set[str]:
@@ -123,15 +124,34 @@ def _prepare_folder(folder: str) -> Set[str]:
     if os.path.islink(folder) or (os.path.isdir(folder) and os.listdir(folder) and not os.path.isfile(marker)):
         raise ExportFolderError(tr("format.not_ours", folder=folder))
     os.makedirs(folder, exist_ok=True)
+    return {line for line in _marker_lines(folder)[1:] if line and os.path.basename(line) == line}
+
+
+def _marker_lines(folder: str) -> List[str]:
     try:
-        lines = _read(marker).splitlines()
+        return _read(os.path.join(folder, EXPORT_MARKER)).splitlines()
     except (OSError, UnicodeDecodeError):
-        lines = []
-    return {line for line in lines[1:] if line and os.path.basename(line) == line}
+        return []
 
 
-def _write_marker(folder: str, names: Iterable[str]) -> None:
-    write_text_atomic(os.path.join(folder, EXPORT_MARKER), "\n".join([_MARKER_HEADER, *sorted(names)]) + "\n")
+def _write_marker(folder: str, names: Iterable[str], layout: str) -> None:
+    # Prima riga: chi l'ha scritto e con quali righe (serve alla preparazione del training); poi i file esportati
+    header = f"{_MARKER_HEADER} {_LAYOUT_PREFIX}{layout}"
+    write_text_atomic(os.path.join(folder, EXPORT_MARKER), "\n".join([header, *sorted(names)]) + "\n")
+
+
+def is_export_folder(folder: str) -> bool:
+    """Una cartella creata dall'esportazione (con il marcatore), non una dell'utente con lo stesso nome."""
+    return os.path.isdir(folder) and not os.path.islink(folder) and os.path.isfile(os.path.join(folder, EXPORT_MARKER))
+
+
+def recorded_layout(folder: str) -> str:
+    """Le righe scelte all'ultima esportazione, o "" per una cartella esportata prima che si registrassero."""
+    lines = _marker_lines(folder)
+    for word in (lines[0].split() if lines else ()):
+        if word.startswith(_LAYOUT_PREFIX) and word[len(_LAYOUT_PREFIX):] in LAYOUTS:
+            return word[len(_LAYOUT_PREFIX):]
+    return ""
 
 
 def _copy_if_changed(src: str, dst: str) -> None:
@@ -191,7 +211,7 @@ def export_dataset(base_dir: str, profile: str, layout: str, project: Project, c
         except (OSError, UnicodeDecodeError) as e:
             errors.append((name, str(e)))
     removed = _remove_stale(folder, previous - keep, errors)
-    _write_marker(folder, keep)
+    _write_marker(folder, keep, layout)
     return ExportResult(folder, written, without, removed, tuple(errors))
 
 
