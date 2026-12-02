@@ -1,13 +1,13 @@
 # Image Dataset Studio — Copyright (C) 2026 Mauro Liistro
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Unico proprietario del modello in memoria: WD14 e VLM non vengono mai tenuti caricati insieme."""
+"""Unico proprietario del modello in memoria: WD14, VLM e SigLIP non vengono mai tenuti caricati insieme."""
 import threading
 from typing import Any, Optional
 
 from PySide6.QtCore import QObject, Signal
 
-from .config import AVAILABLE_MODELS, VLM_MODELS
-from .engines import wd14, vlm
+from .config import AVAILABLE_MODELS, SIGLIP_MODEL, VLM_MODELS
+from .engines import siglip, wd14, vlm
 from .i18n import tr
 
 
@@ -18,7 +18,7 @@ class ModelManager(QObject):
     def __init__(self):
         super().__init__()
         self._lock = threading.RLock()
-        self.kind: Optional[str] = None   # None | "wd14" | "vlm"
+        self.kind: Optional[str] = None   # None | "wd14" | "vlm" | "siglip"
         self.key: Optional[str] = None
         self.model: Any = None   # WD14Model o VLMBackend, secondo self.kind
         self._workers = []
@@ -92,9 +92,33 @@ class ModelManager(QObject):
             self.status_changed.emit(self.describe())
             return self.model
 
+    def get_siglip(self, device: str, progress_cb, log_cb, should_stop=lambda: False) -> siglip.SiglipEmbedder:
+        """Ritorna SigLIP, scaricando prima qualsiasi altro modello. InterruptedError se fermato."""
+        with self._lock:
+            if self.is_loaded("siglip", device):
+                return self.model
+            self.unload(log_cb)
+
+            missing = vlm.vlm_dependencies_missing()
+            if missing:
+                raise ImportError(missing)
+
+            embedder = siglip.SiglipEmbedder(device)
+            try:
+                embedder.load(log_cb, progress_cb, should_stop)
+            except Exception:
+                embedder.unload()
+                raise
+            self.model = embedder
+            self.kind, self.key = "siglip", device
+            self.status_changed.emit(self.describe())
+            return self.model
+
     def describe(self) -> str:
         if self.model is None or self.key is None:
             return ""
+        if self.kind == "siglip":
+            return f"{SIGLIP_MODEL['label']} [{self.key.upper()}]"
         if self.kind == "wd14":
             return f"WD14 · {AVAILABLE_MODELS[self.key]['name']}"
         model_key, device = self.key.split("@")

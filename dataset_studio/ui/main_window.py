@@ -19,6 +19,7 @@ from ..model_manager import manager
 from .batch_caption_tab import BatchCaptionTab
 from .batch_tag_tab import BatchTagTab
 from .license_dialog import AboutDialog
+from .duplicates_tab import DuplicatesTab
 from .project_tab import ProjectTab
 from .single_image_tab import SingleImageTab
 
@@ -82,6 +83,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tab_single, tr("main.tab_single"))
         self.tab_project = ProjectTab(self.tab_tag, self.tab_caption)
         self.tabs.addTab(self.tab_project, tr("main.tab_project"))
+        self.tab_duplicates = DuplicatesTab()
+        self.tabs.addTab(self.tab_duplicates, tr("main.tab_duplicates"))
         splitter.addWidget(self.tabs)
 
         box_log = QGroupBox(tr("main.log"))
@@ -99,7 +102,7 @@ class MainWindow(QMainWindow):
         splitter.setSizes([760, 140])
         root.addWidget(splitter)
 
-        for tab in (self.tab_tag, self.tab_caption, self.tab_single, self.tab_project):
+        for tab in (self.tab_tag, self.tab_caption, self.tab_single, self.tab_project, self.tab_duplicates):
             tab.log_signal.connect(self.log)
 
         # Lo stesso dataset viene aperto in entrambe le schede Batch e nella scheda Progetto
@@ -138,20 +141,23 @@ class MainWindow(QMainWindow):
                 self.log(f"ℹ️ {reason}")
 
     def _workers(self) -> list:
-        return [self.tab_tag.worker, self.tab_caption.worker, self.tab_single.worker, self.tab_project.worker]
+        return [self.tab_tag.worker, self.tab_caption.worker, self.tab_single.worker, self.tab_project.worker,
+                self.tab_duplicates.worker]
 
     def _busy(self) -> bool:
         return any(w is not None and w.isRunning() for w in self._workers())
 
     def _on_advanced_toggled(self, enabled: bool):
-        if not enabled and self.tab_project.worker is not None and self.tab_project.worker.isRunning():
+        advanced_workers = (self.tab_project.worker, self.tab_duplicates.worker)
+        if not enabled and any(w is not None and w.isRunning() for w in advanced_workers):
             # Nascondere la scheda a metà operazione toglierebbe il pulsante Stop
             QMessageBox.information(self, tr("common.busy_title"), tr("main.wait_busy"))
             self.btn_advanced.blockSignals(True)
             self.btn_advanced.setChecked(True)
             self.btn_advanced.blockSignals(False)
             return
-        self.tabs.setTabVisible(self.tabs.indexOf(self.tab_project), enabled)
+        for tab in (self.tab_project, self.tab_duplicates):
+            self.tabs.setTabVisible(self.tabs.indexOf(tab), enabled)
         self.tab_project.set_advanced(enabled)
         if bool(load_settings().get("advanced_mode", False)) != enabled:
             save_settings({"advanced_mode": enabled})

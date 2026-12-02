@@ -109,6 +109,13 @@ AVAILABLE_MODELS: Dict[str, WD14ModelInfo] = {
     },
 }
 
+# SigLIP 2 per gli embedding delle immagini (modalità avanzata: duplicati, varietà). Commit fisso come i VLM.
+SIGLIP_MODEL = {
+    "repo": "google/siglip2-base-patch16-224",
+    "revision": "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
+    "label": "SigLIP 2 base",
+}
+
 # Modelli VLM per il captioning in linguaggio naturale.
 # backend: chiave della classe in engines/vlm.py
 # revision: commit (o tag) fisso su HuggingFace, così un aggiornamento del repo non cambia il modello
@@ -172,6 +179,13 @@ MODEL_CREDITS: List[ModelCredit] = [
         "license": "Llama 3.1 Community License",
         "license_note": "credits.joycaption_license",
         "repos": ["fancyfeast/llama-joycaption-beta-one-hf-llava"],
+    },
+    {
+        "name": "SigLIP 2 (base, patch16-224)",
+        "author": "Google",
+        "url": "https://huggingface.co/google/siglip2-base-patch16-224",
+        "license": "Apache-2.0",
+        "repos": ["google/siglip2-base-patch16-224"],
     },
     {
         # Dati, non un modello: alias, implicazioni e tag group, scaricati al primo uso (modalità avanzata)
@@ -256,6 +270,7 @@ TEMP_DATASET_DIR = os.path.join(CACHE_BASE_DIR, "temp_dataset")
 # Cartella separata: l'import di un archivio nelle schede Batch svuota TEMP_DATASET_DIR
 MASS_EDIT_TEMP_DIR = os.path.join(CACHE_BASE_DIR, "temp_mass_edit")
 SETTINGS_FILE = os.path.join(CACHE_BASE_DIR, "settings.json")
+EMBEDDING_CACHE_FILE = os.path.join(CACHE_BASE_DIR, "embeddings.sqlite")
 
 IS_MAC = platform.system() == "Darwin"
 
