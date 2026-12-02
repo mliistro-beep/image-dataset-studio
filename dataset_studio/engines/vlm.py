@@ -210,6 +210,10 @@ class VLMBackend:
     def caption(self, image: Image.Image, instruction: str, max_new_tokens: int = 256) -> str:
         raise NotImplementedError
 
+    def yes_no_margins(self, image: Image.Image, questions: List[str], batch: int = 4) -> List[float]:
+        """Solo JoyCaption: gli altri VLM non distinguono i tag incerti (misure del 02/12)."""
+        raise NotImplementedError
+
     def unload(self):
         self.model = None
         self.processor = None
@@ -315,6 +319,49 @@ class JoyCaptionBackend(VLMBackend):
         return self.processor.tokenizer.decode(
             generate_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False
         ).strip()
+
+    def _first_token_ids(self, words: Tuple[str, ...]) -> List[int]:
+        return [self.processor.tokenizer.encode(w, add_special_tokens=False)[0] for w in words]
+
+    def yes_no_margins(self, image: Image.Image, questions: List[str], batch: int = 4) -> List[float]:
+        """Per ogni domanda sull'immagine, logit("yes") − logit("no") del primo token della risposta. Più stabile
+        della risposta generata, che con il campionamento cambia e tende al no (misure del 02/12).
+        Le domande vanno a gruppi con padding a sinistra: così l'ultima posizione è la stessa per tutte."""
+        yes_ids, no_ids = self._first_token_ids(("yes", "Yes")), self._first_token_ids(("no", "No"))
+        rgb = flatten_to_rgb(image)
+        tokenizer = self.processor.tokenizer
+        previous_side, previous_pad = tokenizer.padding_side, tokenizer.pad_token
+        margins: List[float] = []
+        try:
+            tokenizer.padding_side = "left"
+            if tokenizer.pad_token is None:
+                # Il tokenizer di JoyCaption non ha un token di padding: con la maschera d'attenzione il valore
+                # non conta, basta che esista. Si rimette com'era alla fine
+                tokenizer.pad_token = tokenizer.eos_token
+            for start in range(0, len(questions), batch):
+                chunk = questions[start:start + batch]
+                texts = [self.processor.apply_chat_template(
+                    [{"role": "system", "content": self.SYSTEM_PROMPT}, {"role": "user", "content": q}],
+                    tokenize=False, add_generation_prompt=True) for q in chunk]
+                inputs = self.processor(text=texts, images=[rgb] * len(chunk), padding=True,
+                                        return_tensors="pt").to("cuda")
+                # Con il padding a destra l'ultima posizione sarebbe un token vuoto: margini senza senso
+                if not bool(inputs["attention_mask"][:, -1].all()):
+                    raise RuntimeError("JoyCaption: batch padded on the right")
+                inputs["pixel_values"] = inputs["pixel_values"].to(torch.bfloat16)
+                with torch.inference_mode():
+                    # Solo l'ultima posizione: i logit di tutta la sequenza occuperebbero 1 GB di VRAM in più
+                    logits = self.model(**inputs, logits_to_keep=1).logits[:, -1].float().cpu()
+                margins += [yes_no_margin(row, yes_ids, no_ids) for row in logits]
+        finally:
+            tokenizer.padding_side = previous_side
+            tokenizer.pad_token = previous_pad
+        return margins
+
+
+def yes_no_margin(logits: Any, yes_ids: List[int], no_ids: List[int]) -> float:
+    """Quanto il modello preferisce rispondere sì: il logit migliore tra le grafie di "yes" meno quello di "no"."""
+    return float(max(logits[i] for i in yes_ids) - max(logits[i] for i in no_ids))
 
 
 BACKENDS = {

@@ -7,12 +7,13 @@ file girano in un ProjectTaskThread, uno alla volta con gli altri worker.
 """
 import os
 from collections import defaultdict
-from typing import Any, Callable, DefaultDict, List, Optional
+from typing import Any, Callable, DefaultDict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget
+    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+    QWidget
 )
 
 from ..config import CAPTIONS_DIR, TAGS_DIR, load_settings
@@ -26,14 +27,18 @@ from ..project.dataset_check import Issue, check_folder
 from ..project.dataset_review import ReviewResult
 from ..project.lora_profiles import DatasetAnalysis, analyze_texts
 from ..project.omit_filter import normalize_tag
-from ..project.operations import OperationResult, apply_fixes, apply_omit_filter, apply_strip_implied
+from ..project.uncertain_tags import TagCheck, UncertainResult, plan_edits
+from ..project.operations import (
+    OperationResult, apply_fixes, apply_omit_filter, apply_strip_implied, apply_tag_edits
+)
 from ..project.project_file import (
     LORA_TYPES, Project, ProjectFileError, load_project, parse_concepts, save_project
 )
-from ..workers import DatasetReviewThread, ProjectTaskThread
+from ..workers import DatasetReviewThread, ProjectTaskThread, UncertainTagsThread
 from .analysis_view import AnalysisTabs
 from .review_view import ReviewTabs
 from .tag_group_tree import TagGroupTree
+from .uncertain_view import UncertainTabs
 from .widgets import SidebarScrollArea
 
 SIDEBAR_WIDTH = 360
@@ -60,7 +65,7 @@ class ProjectTab(QWidget):
         self.project: Optional[Project] = None
         self.project_error = ""
         self.advanced = False
-        self.worker: Optional[Any] = None   # ProjectTaskThread o DatasetReviewThread
+        self.worker: Optional[Any] = None   # ProjectTaskThread, DatasetReviewThread o UncertainTagsThread
         self.issues: List[Issue] = []
         self.issues_base = ""   # dataset a cui si riferiscono i problemi mostrati
         self._loading = False
@@ -84,6 +89,18 @@ class ProjectTab(QWidget):
         side.addWidget(self._build_filter_box())
         side.addWidget(self._build_check_box())
         side.addWidget(self._build_review_box())
+        side.addWidget(self._build_uncertain_box())
+        # Avanzamento del lavoro in corso (analisi, tag incerti, operazioni sui file)
+        self.lbl_progress = QLabel()
+        self.lbl_progress.setWordWrap(True)
+        self.lbl_progress.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        side.addWidget(self.lbl_progress)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setFixedHeight(14)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        side.addWidget(self.progress)
         side.addStretch()
         main.addWidget(SidebarScrollArea(sidebar, SIDEBAR_WIDTH))
         main.addWidget(self._build_results_box(), 1)
@@ -176,10 +193,19 @@ class ProjectTab(QWidget):
         self.btn_review.setToolTip(tr("review.run_tip"))
         self.btn_review.clicked.connect(self._run_review)
         layout.addWidget(self.btn_review)
-        self.lbl_review_progress = QLabel()
-        self.lbl_review_progress.setWordWrap(True)
-        self.lbl_review_progress.setStyleSheet("color: #aaaaaa; font-size: 11px;")
-        layout.addWidget(self.lbl_review_progress)
+        return box
+
+    def _build_uncertain_box(self) -> QGroupBox:
+        box = QGroupBox(tr("uncertain.box"))
+        layout = QVBoxLayout(box)
+        info = QLabel(tr("uncertain.info"))
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        layout.addWidget(info)
+        self.btn_uncertain = QPushButton(tr("uncertain.run"))
+        self.btn_uncertain.setToolTip(tr("uncertain.run_tip"))
+        self.btn_uncertain.clicked.connect(self._run_uncertain)
+        layout.addWidget(self.btn_uncertain)
         return box
 
     def _build_results_box(self) -> QGroupBox:
@@ -195,6 +221,9 @@ class ProjectTab(QWidget):
         self.analysis.install(self.result_tabs)
         self.review = ReviewTabs(box)
         self.review.install(self.result_tabs)
+        self.uncertain = UncertainTabs(box)
+        self.uncertain.edits_accepted.connect(self._apply_uncertain)
+        self.uncertain.install(self.result_tabs)
         outer.addWidget(self.result_tabs)
         self.lbl_results = QLabel(tr("project.results_none"))
         self.lbl_results.setWordWrap(True)
@@ -226,6 +255,7 @@ class ProjectTab(QWidget):
         self._show_issues([])
         self.analysis.clear()
         self.review.clear()
+        self.uncertain.clear()
         self.lbl_results.setText(tr("project.results_none"))
         if self.advanced:   # spenta, i campi Batch restano come nella modalità di base
             self._apply_trigger()
@@ -326,6 +356,8 @@ class ProjectTab(QWidget):
         self.btn_stop.setEnabled(running)
         for review_widget in (self.btn_review, self.chk_review_siglip, self.combo_aesthetic):
             review_widget.setEnabled(usable and not self.project_error)
+        self.btn_uncertain.setEnabled(usable and not self.project_error)
+        self.uncertain.set_apply_allowed(usable and not self.project_error)
         for widget in (self.combo_type, self.entry_trigger, self.txt_concepts, self.tree_groups):
             widget.setEnabled(bool(self.base_dir) and not running and not self.project_error)
 
@@ -347,17 +379,29 @@ class ProjectTab(QWidget):
         self._lock_batch_tabs(True)
         self.worker = make_worker()
         self.worker.log_signal.connect(self.log_signal)
-        self.worker.progress_signal.connect(lambda text, _pct: self.lbl_review_progress.setText(text))
+        self.worker.progress_signal.connect(self._on_progress)
         self.worker.finished_signal.connect(lambda result, error, stopped: self._on_done(
             result, error, stopped, on_done, writes))
         manager.register_worker(self.worker)
         self.worker.start()
         self._update_controls()
 
+    def _on_progress(self, text: str, percent: float) -> None:
+        # La barra compare al primo avanzamento: le operazioni brevi che non lo segnalano non la mostrano.
+        # Il 100% arriva dal caricamento del modello (lungo e senza percentuale): barra in movimento, non piena
+        self.lbl_progress.setText(text)
+        if percent >= 100:
+            self.progress.setRange(0, 0)
+        else:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(int(percent))
+        self.progress.show()
+
     def _on_done(self, result, error: str, stopped: bool, on_done: Callable[[Any], None], writes: bool):
         if self.worker is not None:
             self.worker.wait()
-        self.lbl_review_progress.setText("")
+        self.lbl_progress.setText("")
+        self.progress.hide()
         self._lock_batch_tabs(False)
         self._update_controls()
         if writes:
@@ -448,6 +492,52 @@ class ProjectTab(QWidget):
         for path, error in result.scan.errors + result.aesthetic_errors:
             self.log_signal.emit(tr("project.log_file_error", file=os.path.basename(path), error=error))
         self.result_tabs.setCurrentWidget(self.review.quality_page if flagged else self.review.variety)
+
+    def _run_uncertain(self):
+        base_dir = self.base_dir
+        tagger = self.tab_tag.combo_model.currentData()
+        project = self._effective_project(self.project or Project())
+        # Concetti da omettere e trigger word non si verificano: il filtro li toglie o sono voluti
+        excluded = tuple(project.omit_concepts) + self._keep()
+        self._launch(lambda: UncertainTagsThread(base_dir, tagger, excluded), self._on_uncertain_done, writes=False)
+
+    def _on_uncertain_done(self, result: UncertainResult):
+        if result.base_dir != self.base_dir:
+            return   # il dataset è cambiato nel frattempo
+        self.uncertain.show_result(result)
+        rows = [c for c in result.checks if c.action is not None]
+        self.log_signal.emit(tr("uncertain.log_done", count=len(result.checks), proposals=len(rows)))
+        for name, error in result.errors:
+            self.log_signal.emit(tr("project.log_file_error", file=name, error=error))
+        self.result_tabs.setCurrentWidget(self.uncertain.page)
+
+    def _apply_uncertain(self, checks: tuple):
+        result = self.uncertain.result
+        if result is None or result.base_dir != self.base_dir or self._running():
+            return
+        edits = plan_edits(checks)
+        answer = QMessageBox.question(self, tr("uncertain.box"),
+                                      tr("uncertain.apply_confirm", count=len(checks), files=len(edits)),
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        base_dir, keep, mtimes = self.base_dir, self._keep(), dict(result.txt_mtimes)
+        self._start(lambda should_stop, log: apply_tag_edits(base_dir, edits, keep, should_stop, mtimes),
+                    lambda outcome: self._on_uncertain_applied(outcome, checks), writes=True)
+
+    def _on_uncertain_applied(self, result: OperationResult, checks: Tuple[TagCheck, ...]):
+        self._log_result("uncertain.log_applied", result)
+        failed = {name for name, _error in result.errors}
+        written = {c.item.txt for c in checks} - failed
+        # I file appena scritti dall'app restano validi per le righe rimaste (i dubbi non ancora scelti)
+        mtimes = {}
+        for name in written:
+            try:
+                mtimes[name] = os.stat(os.path.join(self.base_dir, TAGS_DIR, name)).st_mtime_ns
+            except OSError:
+                pass
+        self.uncertain.drop(tuple(c for c in checks if c.item.txt not in failed), mtimes)
 
     def _add_proposals(self, tags: tuple):
         """Le proposte spuntate si aggiungono ai concetti scritti (il progetto si salva da solo)."""

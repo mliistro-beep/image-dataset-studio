@@ -8,15 +8,17 @@ Lavorano un file alla volta e controllano `should_stop` prima di ognuno (Interru
 """
 import os
 import sqlite3
-from typing import Callable, Iterable, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from ..config import TAGS_DIR
 from ..dataset.layout import write_text_atomic
 from ..danbooru.vocab import TagVocabulary
+from ..i18n import tr
 from .dataset_check import fix_text, strip_implied_text
 from .omit_filter import filter_tags_text, resolve_full_text
 from .project_file import Project
 from .store import CaptionRecord, CaptionStore
+from .uncertain_tags import Edits, edit_tags_text
 
 
 # Errori di un singolo file: si segnalano e si passa al successivo (UnicodeError è un ValueError)
@@ -121,8 +123,35 @@ def apply_strip_implied(base_dir: str, names: Sequence[str], vocab: TagVocabular
     return _apply(base_dir, TAGS_DIR, names, should_stop, lambda text: strip_implied_text(text, vocab, keep))
 
 
+def apply_tag_edits(base_dir: str, edits: Edits, keep: Iterable[str], should_stop: Callable[[], bool],
+                    checked_mtimes: Optional[Mapping[str, int]] = None) -> OperationResult:
+    """Aggiunge e toglie i tag approvati nella verifica dei tag incerti (`edits`: .txt → (aggiunte, rimozioni));
+    la trigger word in `keep` non si toglie mai. Su un file filtrato cambia anche il testo completo.
+    Un .txt cambiato dopo la verifica (mtime diverso da `checked_mtimes`) non si tocca: le modifiche
+    dell'utente vengono prima delle proposte, che si riferivano al testo di prima."""
+    keep = tuple(keep)
+    folder_path = os.path.join(base_dir, TAGS_DIR)
+    errors: List[Tuple[str, str]] = []
+    names = []
+    for name in sorted(edits):
+        expected = (checked_mtimes or {}).get(name)
+        try:
+            changed_since = expected is not None and os.stat(os.path.join(folder_path, name)).st_mtime_ns != expected
+        except OSError:
+            changed_since = False   # il file mancante lo segnala _apply
+        if changed_since:
+            errors.append((name, tr("uncertain.changed_since")))
+        else:
+            names.append(name)
+    transforms = {name: (lambda text, add=add, remove=remove: edit_tags_text(text, add, remove, keep))
+                  for name, (add, remove) in edits.items()}
+    result = _apply(base_dir, TAGS_DIR, names, should_stop, lambda text: text, transforms)
+    return OperationResult(result.changed, errors + result.errors)
+
+
 def _apply(base_dir: str, folder: str, names: Sequence[str], should_stop: Callable[[], bool],
-           transform: Callable[[str], str]) -> OperationResult:
+           transform: Callable[[str], str],
+           per_file: Optional[Mapping[str, Callable[[str], str]]] = None) -> OperationResult:
     folder_path = os.path.join(base_dir, folder)
     changed, errors = 0, []
     store = CaptionStore(base_dir) if folder == TAGS_DIR else None
@@ -131,7 +160,8 @@ def _apply(base_dir: str, folder: str, names: Sequence[str], should_stop: Callab
             if should_stop():
                 raise InterruptedError
             try:
-                changed += _transform_one(store, folder, os.path.join(folder_path, name), transform)
+                changed += _transform_one(store, folder, os.path.join(folder_path, name),
+                                          (per_file or {}).get(name, transform))
             except _FILE_ERRORS as e:
                 errors.append((name, str(e)))
     finally:
