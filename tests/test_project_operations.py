@@ -257,3 +257,13 @@ def test_tag_edits_skip_a_file_changed_after_the_check(tmp_path):
     assert read_tags(tmp_path, "000.txt") == "1girl, edited by hand"
     assert read_tags(tmp_path, "001.txt") == "1girl, smile"
     assert result.changed == 1 and [name for name, _ in result.errors] == ["000.txt"]
+
+
+def test_tag_file_mtimes_skips_missing_files(tmp_path):
+    from dataset_studio.project.operations import tag_file_mtimes
+    (tmp_path / TAGS_DIR).mkdir(exist_ok=True)
+    (tmp_path / TAGS_DIR / "000.txt").write_text("smile", encoding="utf-8")
+
+    mtimes = tag_file_mtimes(str(tmp_path), ["000.txt", "gone.txt"])
+
+    assert list(mtimes) == ["000.txt"] and mtimes["000.txt"] == (tmp_path / TAGS_DIR / "000.txt").stat().st_mtime_ns

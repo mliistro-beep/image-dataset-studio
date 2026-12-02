@@ -89,3 +89,9 @@ def test_preprocess_outputs_bgr():
     img = Image.new("RGB", (4, 4), (255, 0, 0))
     _, tensor, _ = wd14.preprocess_image(img, 4)
     assert tuple(tensor[0, 0, 0]) == (0.0, 0.0, 255.0)
+def test_read_tags_csv_keeps_name_and_category(tmp_path):
+    from dataset_studio.engines.wd14 import read_tags_csv
+    path = tmp_path / "tags.csv"
+    path.write_text("tag_id,name,category,count\n1,general,9,10\n2,long_hair,0,5\n", encoding="utf-8")
+
+    assert read_tags_csv(str(path)) == [{"name": "general", "category": "9"}, {"name": "long_hair", "category": "0"}]

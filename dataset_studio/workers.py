@@ -435,6 +435,7 @@ class UncertainTagsThread(_BaseWorker):
 
     def _check(self):
         from .project.consistency import read_tag_texts
+        from .project.operations import tag_file_mtimes
         from .project.uncertain_tags import UncertainResult, estimated_minutes, judge_items
 
         if not vlm.cuda_available():
@@ -443,7 +444,7 @@ class UncertainTagsThread(_BaseWorker):
         # In un metodo a parte: all'uscita il riferimento alla sessione ONNX sparisce, così get_vlm la libera
         # davvero prima di caricare JoyCaption (manager.unload toglie solo il suo riferimento)
         items, read, errors = self._collect(texts)
-        mtimes = self._txt_mtimes(texts)
+        mtimes = tag_file_mtimes(self.base_dir, texts)
         self.log_signal.emit(tr("uncertain.log_collected", count=len(items), images=read))
         if not items:
             return UncertainResult(self.base_dir, read, (), tuple(errors), mtimes)
@@ -467,16 +468,6 @@ class UncertainTagsThread(_BaseWorker):
         return collect_dataset(
             self.base_dir, texts, lambda path: wd14.infer_probs(tagger.session, wd14.preprocess_image(path, size)[1]),
             tagger.tags_data, self.excluded, self._progress, self._should_stop)
-
-    def _txt_mtimes(self, texts) -> dict:
-        from .config import TAGS_DIR
-        mtimes = {}
-        for name in texts:
-            try:
-                mtimes[name] = os.stat(os.path.join(self.base_dir, TAGS_DIR, name)).st_mtime_ns
-            except OSError:
-                pass
-        return mtimes
 
     def run(self):
         try:

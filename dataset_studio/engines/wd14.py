@@ -9,7 +9,7 @@ import string
 import time
 import urllib.error
 import urllib.request
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image
@@ -252,6 +252,13 @@ def create_session(onnx_path: str):
     return ort.InferenceSession(onnx_path, providers=active_providers)
 
 
+def read_tags_csv(csv_path: str) -> List[Dict[str, str]]:
+    """Nome e categoria di ogni tag del CSV del tagger, nell'ordine delle uscite del modello. Serve anche
+    senza il modello (dalla caption ai tag, profili di formato)."""
+    with open(csv_path, "r", encoding="utf-8") as f:
+        return [{"name": row["name"], "category": row["category"]} for row in csv.DictReader(f)]
+
+
 class WD14Model:
     """Sessione ONNX + etichette. Posseduto da ModelManager."""
 
@@ -260,14 +267,7 @@ class WD14Model:
         # Il provider effettivo: se CUDA non si inizializza (es. cuDNN mancante) onnxruntime ripiega sulla CPU
         self.provider = self.session.get_providers()[0]
 
-        self.tags_data = []
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                self.tags_data.append({
-                    "name": row["name"],
-                    "category": row["category"]
-                })
+        self.tags_data = read_tags_csv(csv_path)
 
     def unload(self):
         self.session = None

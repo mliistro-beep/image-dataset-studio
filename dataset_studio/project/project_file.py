@@ -17,7 +17,7 @@ from ..dataset.layout import write_text_atomic
 from ..i18n import tr
 
 # 2: omit_groups (tag group di Danbooru da omettere). Un file di schema 1 si legge senza gruppi.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3   # 3: serie e artista (profili di formato, fase 5)
 LORA_TYPES = ("style", "character", "concept", "person")
 _CONCEPT_SEPARATORS = re.compile(r"[,\n]")
 
@@ -32,6 +32,8 @@ class Project:
     trigger_word: str = ""
     omit_concepts: Tuple[str, ...] = ()
     omit_groups: Tuple[str, ...] = ()   # riferimenti di danbooru.vocab.group_ref
+    series: str = ""    # per i profili di formato (Anima): non sono nel CSV di WD14
+    artist: str = ""    # senza la @, che aggiunge il profilo; si usa solo nelle LoRA di stile
 
 
 def project_path(base_dir: str) -> str:
@@ -53,6 +55,11 @@ def _clean_concepts(items: Iterable[str]) -> Tuple[str, ...]:
 def _clean_groups(items: Iterable[str]) -> Tuple[str, ...]:
     """I riferimenti ai gruppi distinguono maiuscole (sono titoli della wiki): si tolgono solo vuoti e doppioni."""
     return tuple(dict.fromkeys(item.strip() for item in items if item.strip()))
+
+
+def clean_artist(name: str) -> str:
+    """Il nome dell'artista senza spazi ai lati né la @ che l'utente scrive per abitudine (la mette il profilo)."""
+    return name.strip().lstrip("@").strip()
 
 
 def parse_concepts(text: str) -> Tuple[str, ...]:
@@ -83,8 +90,15 @@ def _from_dict(data: Any, path: str) -> Project:
     groups = data.get("omit_groups", [])
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
         raise invalid("omit_groups")
+    texts = {}
+    for key in ("series", "artist"):
+        value = data.get(key, "")
+        if not isinstance(value, str):
+            raise invalid(key)
+        texts[key] = value
     return Project(lora_type=lora_type, trigger_word=trigger.strip(), omit_concepts=_clean_concepts(concepts),
-                   omit_groups=_clean_groups(groups))
+                   omit_groups=_clean_groups(groups), series=texts["series"].strip(),
+                   artist=clean_artist(texts["artist"]))
 
 
 def load_project(base_dir: str) -> Optional[Project]:
@@ -109,5 +123,7 @@ def save_project(base_dir: str, project: Project) -> None:
         "trigger_word": project.trigger_word.strip(),
         "omit_concepts": list(_clean_concepts(project.omit_concepts)),
         "omit_groups": list(_clean_groups(project.omit_groups)),
+        "series": project.series.strip(),
+        "artist": clean_artist(project.artist),
     }
     write_text_atomic(project_path(base_dir), json.dumps(data, ensure_ascii=False, indent=2) + "\n")
