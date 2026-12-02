@@ -617,9 +617,10 @@ STRINGS = {
     "uncertain.apply_confirm": "¿Aplicar {count} cambios a {files} archivos .txt de dataset_tags?",
     "uncertain.log_applied": "🔎 Etiquetas dudosas: {count} archivos .txt modificados.",
     "uncertain.log_done": "🔎 Verificación terminada: {count} etiquetas dudosas, {proposals} cambios propuestos.",
-    "uncertain.log_collected": "🔎 {count} etiquetas dudosas en {images} imágenes: ahora las juzga JoyCaption.",
+    "uncertain.log_collected": "🔎 {count} etiquetas dudosas en {images} imágenes. Cargando JoyCaption (cerca de un minuto)...",
     "uncertain.progress_tagger": "WD14: {done}/{total} · {file}",
     "uncertain.progress_judge": "JoyCaption: {done}/{total} etiquetas · {file}",
     "uncertain.need_cuda": "La verificación de etiquetas dudosas usa JoyCaption, que requiere una GPU NVIDIA con CUDA.",
     "uncertain.changed_since": "modificado después de la verificación: no se toca (repite la verificación para nuevas propuestas)",
+    "uncertain.log_judging": "🧠 JoyCaption listo: juzga {count} etiquetas, unos {minutes} min. El progreso está en la barra de la izquierda.",
 }

@@ -617,9 +617,10 @@ STRINGS = {
     "uncertain.apply_confirm": "dataset_tags の .txt ファイル {files} 個に {count} 件の変更を適用しますか？",
     "uncertain.log_applied": "🔎 不確かなタグ：{count} 個の .txt を変更しました。",
     "uncertain.log_done": "🔎 確認完了：不確かなタグ {count} 個、変更の提案 {proposals} 件。",
-    "uncertain.log_collected": "🔎 {images} 枚の画像に不確かなタグが {count} 個：これから JoyCaption が判定します。",
+    "uncertain.log_collected": "🔎 {images} 枚の画像に不確かなタグが {count} 個。JoyCaption を読み込み中（約1分）...",
     "uncertain.progress_tagger": "WD14：{done}/{total} · {file}",
     "uncertain.progress_judge": "JoyCaption：{done}/{total} タグ · {file}",
     "uncertain.need_cuda": "不確かなタグの確認には JoyCaption を使うため、CUDA 対応の NVIDIA GPU が必要です。",
     "uncertain.changed_since": "確認後に変更されました：変更しません（新しい提案には再度確認してください）",
+    "uncertain.log_judging": "🧠 JoyCaption 準備完了：{count} 個のタグを判定、約 {minutes} 分。進捗は左のバーに表示されます。",
 }

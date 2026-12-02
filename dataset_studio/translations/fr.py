@@ -617,9 +617,10 @@ STRINGS = {
     "uncertain.apply_confirm": "Appliquer {count} modifications à {files} fichiers .txt de dataset_tags ?",
     "uncertain.log_applied": "🔎 Tags incertains : {count} fichiers .txt modifiés.",
     "uncertain.log_done": "🔎 Vérification terminée : {count} tags incertains, {proposals} modifications proposées.",
-    "uncertain.log_collected": "🔎 {count} tags incertains dans {images} images : JoyCaption les juge maintenant.",
+    "uncertain.log_collected": "🔎 {count} tags incertains dans {images} images. Chargement de JoyCaption (environ une minute)...",
     "uncertain.progress_tagger": "WD14 : {done}/{total} · {file}",
     "uncertain.progress_judge": "JoyCaption : {done}/{total} tags · {file}",
     "uncertain.need_cuda": "La vérification des tags incertains utilise JoyCaption, qui nécessite un GPU NVIDIA avec CUDA.",
     "uncertain.changed_since": "modifié après la vérification : non touché (relancez la vérification pour de nouvelles propositions)",
+    "uncertain.log_judging": "🧠 JoyCaption prêt : juge {count} tags, environ {minutes} min. La progression est dans la barre à gauche.",
 }

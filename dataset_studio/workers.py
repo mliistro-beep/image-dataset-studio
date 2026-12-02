@@ -435,7 +435,7 @@ class UncertainTagsThread(_BaseWorker):
 
     def _check(self):
         from .project.consistency import read_tag_texts
-        from .project.uncertain_tags import UncertainResult, judge_items
+        from .project.uncertain_tags import UncertainResult, estimated_minutes, judge_items
 
         if not vlm.cuda_available():
             raise RuntimeError(tr("uncertain.need_cuda"))
@@ -449,6 +449,8 @@ class UncertainTagsThread(_BaseWorker):
             return UncertainResult(self.base_dir, read, (), tuple(errors), mtimes)
         judge = manager.get_vlm("joycaption", "cuda", False, self.progress_signal.emit, self.log_signal.emit,
                                 self._should_stop)
+        # Il caricamento non lascia altre tracce nel log: senza questa riga sembrava fermo
+        self.log_signal.emit(tr("uncertain.log_judging", count=len(items), minutes=estimated_minutes(len(items))))
         checks, judge_errors = judge_items(
             items, lambda path, questions: judge.yes_no_margins(self._load(path), questions),
             self._progress, self._should_stop)

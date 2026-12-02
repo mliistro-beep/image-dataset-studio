@@ -8,6 +8,7 @@ misure del 02/12 su 30 casi etichettati a mano (foto reali), con soglie asimmetr
 tutti i tag incerti sono giusti (26 su 30). Sotto −6 c'erano solo tag sbagliati, sopra +2 solo tag giusti; in
 mezzo decide l'utente. SigLIP 2 base e moondream2 non distinguevano i casi: non si usano.
 """
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -22,6 +23,8 @@ UNCERTAIN_LOW = 0.25
 UNCERTAIN_HIGH = 0.45
 CONFIRM_MARGIN = 2.0
 REJECT_MARGIN = -6.0
+# Misurato sulla RTX 3060 (02/12): 1319 domande in 888 s, a gruppi di 4. Serve solo per la stima nel log
+SECONDS_PER_QUESTION = 0.7
 GENERAL_CATEGORY = "0"   # nel CSV dei tagger WD: 0 generali, 4 personaggi, 9 rating
 
 Edits = Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]]   # .txt → (da aggiungere, da togliere)
@@ -146,6 +149,11 @@ def judge_items(items: Sequence[UncertainTag], margins_of: Callable[[str, List[s
             checks += [TagCheck(item, margin) for item, margin in zip(group, margins, strict=True)]
         done += len(group)
     return tuple(checks), errors
+
+
+def estimated_minutes(questions: int) -> int:
+    """Minuti interi per giudicare `questions` tag, almeno 1: «0 minuti» farebbe pensare a un lavoro finito."""
+    return max(1, math.ceil(questions * SECONDS_PER_QUESTION / 60))
 
 
 def tag_question(tag: str) -> str:

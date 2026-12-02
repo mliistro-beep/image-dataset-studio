@@ -226,3 +226,10 @@ def test_tags_without_letters_are_not_checked():
     probs = np.append(_probs(smile=0.3), np.float32(0.3))
 
     assert [u.tag for u in collect_uncertain("/d/000.jpg", "000.txt", probs, tags, "", ())] == ["smile"]
+
+
+@pytest.mark.parametrize("questions, minutes", [(0, 1), (10, 1), (1319, 16), (100, 2)])
+def test_judge_time_estimate_is_in_whole_minutes_and_never_zero(questions, minutes):
+    from dataset_studio.project.uncertain_tags import estimated_minutes
+
+    assert estimated_minutes(questions) == minutes

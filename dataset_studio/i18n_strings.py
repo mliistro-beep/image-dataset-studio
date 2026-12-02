@@ -860,8 +860,8 @@ _ENTRIES = [
      "🔎 Uncertain tags: {count} .txt files changed."),
     ("uncertain.log_done", "🔎 Verifica finita: {count} tag incerti, {proposals} modifiche proposte.",
      "🔎 Check finished: {count} uncertain tags, {proposals} proposed changes."),
-    ("uncertain.log_collected", "🔎 {count} tag incerti in {images} immagini: ora li giudica JoyCaption.",
-     "🔎 {count} uncertain tags in {images} images: JoyCaption judges them now."),
+    ("uncertain.log_collected", "🔎 {count} tag incerti in {images} immagini. Carico JoyCaption (circa un minuto)...",
+     "🔎 {count} uncertain tags in {images} images. Loading JoyCaption (about a minute)..."),
     ("uncertain.progress_tagger", "WD14: {done}/{total} · {file}",
      "WD14: {done}/{total} · {file}"),
     ("uncertain.progress_judge", "JoyCaption: {done}/{total} tag · {file}",
@@ -870,6 +870,8 @@ _ENTRIES = [
      "The uncertain tag check uses JoyCaption, which needs an NVIDIA GPU with CUDA."),
     ("uncertain.changed_since", "modificato dopo la verifica: non toccato (rifai la verifica per nuove proposte)",
      "changed after the check: left untouched (run the check again for new proposals)"),
+    ("uncertain.log_judging", "🧠 JoyCaption pronto: giudica {count} tag, ci vogliono circa {minutes} min. L'avanzamento è nella barra a sinistra.",
+     "🧠 JoyCaption ready: judging {count} tags, about {minutes} min. Progress is in the bar on the left."),
 ]
 
 # Le altre lingue stanno in translations/<lingua>.py come chiave -> testo; una chiave mancante ricade sull'inglese

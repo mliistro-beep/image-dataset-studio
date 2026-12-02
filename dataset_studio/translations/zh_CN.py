@@ -617,9 +617,10 @@ STRINGS = {
     "uncertain.apply_confirm": "对 dataset_tags 中的 {files} 个 .txt 文件应用 {count} 处修改？",
     "uncertain.log_applied": "🔎 不确定的标签：已修改 {count} 个 .txt 文件。",
     "uncertain.log_done": "🔎 检查完成：{count} 个不确定的标签，建议修改 {proposals} 处。",
-    "uncertain.log_collected": "🔎 {images} 张图像中有 {count} 个不确定的标签：现在由 JoyCaption 判断。",
+    "uncertain.log_collected": "🔎 {images} 张图像中有 {count} 个不确定的标签。正在加载 JoyCaption（约一分钟）...",
     "uncertain.progress_tagger": "WD14：{done}/{total} · {file}",
     "uncertain.progress_judge": "JoyCaption：{done}/{total} 个标签 · {file}",
     "uncertain.need_cuda": "不确定标签的检查使用 JoyCaption，需要支持 CUDA 的 NVIDIA 显卡。",
     "uncertain.changed_since": "检查后已被修改：未改动（重新检查以获得新的建议）",
+    "uncertain.log_judging": "🧠 JoyCaption 已就绪：判断 {count} 个标签，约需 {minutes} 分钟。进度见左侧的进度条。",
 }

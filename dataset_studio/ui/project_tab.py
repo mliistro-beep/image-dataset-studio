@@ -12,7 +12,8 @@ from typing import Any, Callable, DefaultDict, List, Optional, Tuple
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget
+    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+    QWidget
 )
 
 from ..config import CAPTIONS_DIR, TAGS_DIR, load_settings
@@ -94,6 +95,12 @@ class ProjectTab(QWidget):
         self.lbl_progress.setWordWrap(True)
         self.lbl_progress.setStyleSheet("color: #aaaaaa; font-size: 11px;")
         side.addWidget(self.lbl_progress)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setFixedHeight(14)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        side.addWidget(self.progress)
         side.addStretch()
         main.addWidget(SidebarScrollArea(sidebar, SIDEBAR_WIDTH))
         main.addWidget(self._build_results_box(), 1)
@@ -372,17 +379,29 @@ class ProjectTab(QWidget):
         self._lock_batch_tabs(True)
         self.worker = make_worker()
         self.worker.log_signal.connect(self.log_signal)
-        self.worker.progress_signal.connect(lambda text, _pct: self.lbl_progress.setText(text))
+        self.worker.progress_signal.connect(self._on_progress)
         self.worker.finished_signal.connect(lambda result, error, stopped: self._on_done(
             result, error, stopped, on_done, writes))
         manager.register_worker(self.worker)
         self.worker.start()
         self._update_controls()
 
+    def _on_progress(self, text: str, percent: float) -> None:
+        # La barra compare al primo avanzamento: le operazioni brevi che non lo segnalano non la mostrano.
+        # Il 100% arriva dal caricamento del modello (lungo e senza percentuale): barra in movimento, non piena
+        self.lbl_progress.setText(text)
+        if percent >= 100:
+            self.progress.setRange(0, 0)
+        else:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(int(percent))
+        self.progress.show()
+
     def _on_done(self, result, error: str, stopped: bool, on_done: Callable[[Any], None], writes: bool):
         if self.worker is not None:
             self.worker.wait()
         self.lbl_progress.setText("")
+        self.progress.hide()
         self._lock_batch_tabs(False)
         self._update_controls()
         if writes:
