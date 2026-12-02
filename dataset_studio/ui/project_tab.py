@@ -29,13 +29,15 @@ from ..project.lora_profiles import DatasetAnalysis, analyze_texts
 from ..project.omit_filter import normalize_tag
 from ..project.uncertain_tags import TagCheck, UncertainResult, plan_edits
 from ..project.operations import (
-    OperationResult, apply_fixes, apply_omit_filter, apply_strip_implied, apply_tag_edits
+    OperationResult, apply_fixes, apply_omit_filter, apply_strip_implied, apply_tag_edits, tag_file_mtimes
 )
 from ..project.project_file import (
     LORA_TYPES, Project, ProjectFileError, load_project, parse_concepts, save_project
 )
 from ..workers import DatasetReviewThread, ProjectTaskThread, UncertainTagsThread
 from .analysis_view import AnalysisTabs
+from .caption_view import CaptionTabs
+from .project_captions import CaptionActionsMixin
 from .review_view import ReviewTabs
 from .tag_group_tree import TagGroupTree
 from .uncertain_view import UncertainTabs
@@ -54,7 +56,7 @@ def _set_text_silently(entry: QLineEdit, text: str) -> None:
     entry.blockSignals(False)
 
 
-class ProjectTab(QWidget):
+class ProjectTab(CaptionActionsMixin, QWidget):
     log_signal = Signal(str)
 
     def __init__(self, tab_tag, tab_caption, parent=None):
@@ -90,6 +92,7 @@ class ProjectTab(QWidget):
         side.addWidget(self._build_check_box())
         side.addWidget(self._build_review_box())
         side.addWidget(self._build_uncertain_box())
+        side.addWidget(self._build_caption_box())
         # Avanzamento del lavoro in corso (analisi, tag incerti, operazioni sui file)
         self.lbl_progress = QLabel()
         self.lbl_progress.setWordWrap(True)
@@ -118,6 +121,15 @@ class ProjectTab(QWidget):
         self.entry_trigger.setToolTip(tr("project.trigger_tip"))
         self.entry_trigger.textChanged.connect(self._on_project_edited)
         form.addRow(tr("project.trigger"), self.entry_trigger)
+        # Per i profili di formato (Anima): serie e artista non sono tra i tag di WD14
+        self.entry_series = QLineEdit()
+        self.entry_series.setToolTip(tr("project.series_tip"))
+        self.entry_series.textChanged.connect(self._on_project_edited)
+        form.addRow(tr("project.series"), self.entry_series)
+        self.entry_artist = QLineEdit()
+        self.entry_artist.setToolTip(tr("project.artist_tip"))
+        self.entry_artist.textChanged.connect(self._on_project_edited)
+        form.addRow(tr("project.artist"), self.entry_artist)
         self.txt_concepts = QPlainTextEdit()
         self.txt_concepts.setPlaceholderText(tr("project.concepts_ph"))
         self.txt_concepts.setToolTip(tr("project.concepts_tip"))
@@ -224,6 +236,9 @@ class ProjectTab(QWidget):
         self.uncertain = UncertainTabs(box)
         self.uncertain.edits_accepted.connect(self._apply_uncertain)
         self.uncertain.install(self.result_tabs)
+        self.captions = CaptionTabs(box)
+        self.captions.edits_accepted.connect(self._apply_captions)
+        self.captions.install(self.result_tabs)
         outer.addWidget(self.result_tabs)
         self.lbl_results = QLabel(tr("project.results_none"))
         self.lbl_results.setWordWrap(True)
@@ -256,6 +271,7 @@ class ProjectTab(QWidget):
         self.analysis.clear()
         self.review.clear()
         self.uncertain.clear()
+        self.captions.clear()
         self.lbl_results.setText(tr("project.results_none"))
         if self.advanced:   # spenta, i campi Batch restano come nella modalità di base
             self._apply_trigger()
@@ -265,6 +281,8 @@ class ProjectTab(QWidget):
         self._loading = True
         self.combo_type.setCurrentIndex(max(self.combo_type.findData(project.lora_type), 0))
         self.entry_trigger.setText(project.trigger_word)
+        self.entry_series.setText(project.series)
+        self.entry_artist.setText(project.artist)
         self.txt_concepts.setPlainText("\n".join(project.omit_concepts))
         self.tree_groups.set_refs(project.omit_groups)
         self._loading = False
@@ -281,7 +299,8 @@ class ProjectTab(QWidget):
         # Senza vocabolario l'albero è vuoto: i gruppi già scelti restano quelli del file
         groups = self.tree_groups.refs() if self.vocab is not None else (self.project or Project()).omit_groups
         return Project(lora_type=self.combo_type.currentData(), trigger_word=self.entry_trigger.text().strip(),
-                       omit_concepts=parse_concepts(self.txt_concepts.toPlainText()), omit_groups=groups)
+                       omit_concepts=parse_concepts(self.txt_concepts.toPlainText()), omit_groups=groups,
+                       series=self.entry_series.text().strip(), artist=self.entry_artist.text().strip())
 
     def _on_project_edited(self):
         """Salvataggio automatico a ogni modifica, come i settings: niente testo da perdere cambiando dataset."""
@@ -358,7 +377,9 @@ class ProjectTab(QWidget):
             review_widget.setEnabled(usable and not self.project_error)
         self.btn_uncertain.setEnabled(usable and not self.project_error)
         self.uncertain.set_apply_allowed(usable and not self.project_error)
-        for widget in (self.combo_type, self.entry_trigger, self.txt_concepts, self.tree_groups):
+        self._caption_controls(usable)
+        for widget in (self.combo_type, self.entry_trigger, self.entry_series, self.entry_artist, self.txt_concepts,
+                       self.tree_groups):
             widget.setEnabled(bool(self.base_dir) and not running and not self.project_error)
 
     def _user_text_saved(self) -> bool:
@@ -531,12 +552,7 @@ class ProjectTab(QWidget):
         failed = {name for name, _error in result.errors}
         written = {c.item.txt for c in checks} - failed
         # I file appena scritti dall'app restano validi per le righe rimaste (i dubbi non ancora scelti)
-        mtimes = {}
-        for name in written:
-            try:
-                mtimes[name] = os.stat(os.path.join(self.base_dir, TAGS_DIR, name)).st_mtime_ns
-            except OSError:
-                pass
+        mtimes = tag_file_mtimes(self.base_dir, written)
         self.uncertain.drop(tuple(c for c in checks if c.item.txt not in failed), mtimes)
 
     def _add_proposals(self, tags: tuple):

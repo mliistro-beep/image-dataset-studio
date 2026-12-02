@@ -8,7 +8,7 @@ Lavorano un file alla volta e controllano `should_stop` prima di ognuno (Interru
 """
 import os
 import sqlite3
-from typing import Callable, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from ..config import TAGS_DIR
 from ..dataset.layout import write_text_atomic
@@ -147,6 +147,18 @@ def apply_tag_edits(base_dir: str, edits: Edits, keep: Iterable[str], should_sto
                   for name, (add, remove) in edits.items()}
     result = _apply(base_dir, TAGS_DIR, names, should_stop, lambda text: text, transforms)
     return OperationResult(result.changed, errors + result.errors)
+
+
+def tag_file_mtimes(base_dir: str, names: Iterable[str]) -> Dict[str, int]:
+    """mtime in ns dei .txt di dataset_tags: chi propone modifiche li confronta prima di scrivere (un file
+    cambiato nel frattempo non si tocca). I file mancanti non compaiono."""
+    mtimes = {}
+    for name in names:
+        try:
+            mtimes[name] = os.stat(os.path.join(base_dir, TAGS_DIR, name)).st_mtime_ns
+        except OSError:
+            pass
+    return mtimes
 
 
 def _apply(base_dir: str, folder: str, names: Sequence[str], should_stop: Callable[[], bool],
